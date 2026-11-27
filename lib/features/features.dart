@@ -3,6 +3,8 @@ import 'package:flutter/widgets.dart';
 import '../state/app_controller.dart';
 import '../state/app_scope.dart';
 import 'calendar/calendar_view_controller.dart';
+import 'meetings/meeting_engine.dart';
+import 'meetings/meetings_controller.dart';
 
 /// The v3 features (calendar, meetings, sync, sharing) next to the
 /// [AppController]. Feature state lives here, never in the controller.
@@ -11,9 +13,15 @@ import 'calendar/calendar_view_controller.dart';
 /// an omitted bridge falls back to its in-memory `No…` implementation. Only
 /// `main.dart` passes the real platform bridges.
 class Features {
-  Features({required this.app});
+  Features({required this.app, MeetingEngine? meetingEngine}) : meetingEngine = meetingEngine ?? NoMeetingEngine();
 
   final AppController app;
+
+  /// The native meeting transcriber.
+  final MeetingEngine meetingEngine;
+
+  /// The meeting notes, kept in the app's store.
+  late final MeetingsController meetings = MeetingsController(store: app.store, now: app.now);
 
   /// The calendar page's state, created on first use.
   late final CalendarViewController calendar = CalendarViewController(app);

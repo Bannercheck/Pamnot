@@ -521,4 +521,45 @@ class S {
   String taskAt(String title, String time) => _('Görev: $title, $time', 'Task: $title, $time');
   String eventAt(String title, String time) => _('Etkinlik: $title, $time', 'Event: $title, $time');
   String reminderAt(String title, String time) => _('Anımsatıcı: $title, $time', 'Reminder: $title, $time');
+
+  // v3 K3: meeting notes
+  String get meetings => _('Toplantılar', 'Meetings');
+  String get notesSegment => _('Notlar', 'Notes');
+  String get meetingStart => _('Dinlemeyi başlat', 'Start listening');
+  String get meetingFinish => _('Bitir', 'Finish');
+  String get meetingPause => _('Duraklat', 'Pause');
+  String get meetingResume => _('Devam et', 'Resume');
+  String get meetingListening => _('Dinliyor', 'Listening');
+  String get meetingPaused => _('Duraklatıldı', 'Paused');
+  String get meetingInterrupted =>
+      _('Dinleme kesildi. Devam etmek için dokun.', 'Listening was interrupted. Tap to resume.');
+  String get meetingPreparing => _('Hazırlanıyor…', 'Getting ready…');
+  String meetingElapsed(String t) => _('Süre $t', 'Elapsed $t');
+  String get meetingLanguage => _('Dil', 'Language');
+  String get meetingNeedsIos26 => _('Toplantı notu için iOS 26 gerekir.', 'Meeting notes need iOS 26.');
+  String get meetingUnsupported =>
+      _('Toplantı notu bu cihazda kullanılamıyor.', 'Meeting notes are not available on this device.');
+  String get meetingModelFailed => _('Bu dil için yazıya dökme modeli indirilemedi.',
+      'The transcription model for this language could not be downloaded.');
+  String get meetingMicDenied => _('Mikrofon izni kapalı. Ayarlar\'dan açabilirsin.',
+      'Microphone access is off. You can turn it on in Settings.');
+  String get meetingFailed =>
+      _('Dinleme durdu. O ana kadarki metin kaydedildi.', 'Listening stopped. The text so far was saved.');
+  String get meetingBatteryLow => _("Pil %20'nin altında. Uzun bir toplantıda şarja takmak iyi olur.",
+      'Battery is below 20%. Plugging in is a good idea for a long meeting.');
+  String get meetingTooLong => _('4 saat doldu; dinleme bitirildi.', '4 hours reached; listening was finished.');
+  String get meetingTitleHint => _('Toplantı başlığı', 'Meeting title');
+  String meetingDefaultTitle(String when) => _('Toplantı — $when', 'Meeting — $when');
+  String get meetingTranscript => _('Transkript', 'Transcript');
+  String get meetingSuggested => _('Önerilen görevler', 'Suggested tasks');
+  String get meetingSuggesting => _('Öneriler hazırlanıyor…', 'Preparing suggestions…');
+  String get meetingAddToPlan => _('Plana ekle', 'Add to plan');
+  String get meetingAdded => _('Plana eklendi', 'Added to plan');
+  String get meetingEmpty => _('Henüz toplantı notu yok.', 'No meeting notes yet.');
+  String get meetingSearch => _('Toplantılarda ara', 'Search meetings');
+  String get meetingDelete => _('Toplantı notunu sil', 'Delete meeting note');
+  String get meetingDeleted => _('Toplantı notu silindi', 'Meeting note deleted');
+  String get meetingNoSpeech => _('Konuşma algılanmadı.', 'No speech was heard.');
+  String get meetingOnDevice =>
+      _('Ses kaydedilmez; yalnız metin bu cihazda saklanır.', 'No audio is saved; only the text is kept on this device.');
 }

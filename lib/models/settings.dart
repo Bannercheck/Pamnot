@@ -30,10 +30,15 @@ class AppSettings {
     this.overdueNotice = true,
     this.calendarView = CalendarViewMode.day,
     this.calendarShowPamnot = true,
-  }) : motivationMinutes = motivationMinutes < 0 ? 0 : (motivationMinutes > 1439 ? 1439 : motivationMinutes);
+    String meetingLocale = '',
+  })  : meetingLocale = meetingLocale == 'tr-TR' || meetingLocale == 'en-US' ? meetingLocale : '',
+        motivationMinutes = motivationMinutes < 0 ? 0 : (motivationMinutes > 1439 ? 1439 : motivationMinutes);
 
   /// 09:00.
   static const defaultMotivationMinutes = 540;
+
+  /// The locales meeting notes can listen in.
+  static const meetingLocales = ['tr-TR', 'en-US'];
 
   /// The steps of the "Shortcuts & Siri" guide, in the order shown.
   static const guideSteps = ['shortcut', 'actionButton', 'backTap', 'outlook'];
@@ -97,6 +102,10 @@ class AppSettings {
   /// Tasks and reminders appear on the calendar next to the events.
   final bool calendarShowPamnot;
 
+  /// The language meetings are transcribed in, one of [meetingLocales];
+  /// '' follows the app's language.
+  final String meetingLocale;
+
   AppSettings copyWith({
     AppLanguage? language,
     ThemeMode? themeMode,
@@ -120,6 +129,7 @@ class AppSettings {
     bool? overdueNotice,
     CalendarViewMode? calendarView,
     bool? calendarShowPamnot,
+    String? meetingLocale,
   }) =>
       AppSettings(
         language: language ?? this.language,
@@ -144,6 +154,7 @@ class AppSettings {
         overdueNotice: overdueNotice ?? this.overdueNotice,
         calendarView: calendarView ?? this.calendarView,
         calendarShowPamnot: calendarShowPamnot ?? this.calendarShowPamnot,
+        meetingLocale: meetingLocale ?? this.meetingLocale,
       );
 
   Map<String, Object?> toJson() => {
@@ -169,6 +180,7 @@ class AppSettings {
         'overdueNotice': overdueNotice,
         'calendarView': calendarView.name,
         'calendarShowPamnot': calendarShowPamnot,
+        'meetingLocale': meetingLocale,
       };
 
   factory AppSettings.fromJson(Map<String, Object?> j) => AppSettings(
@@ -206,5 +218,6 @@ class AppSettings {
         calendarView: CalendarViewMode.values.firstWhere((v) => v.name == j['calendarView'],
             orElse: () => CalendarViewMode.day),
         calendarShowPamnot: j['calendarShowPamnot'] != false,
+        meetingLocale: switch (j['meetingLocale']) { final String l => l, _ => '' },
       );
 }

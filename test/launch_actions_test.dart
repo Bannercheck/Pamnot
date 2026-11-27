@@ -1,7 +1,15 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:pamnot/app.dart';
+import 'package:pamnot/data/store.dart';
+import 'package:pamnot/models/settings.dart';
 import 'package:pamnot/services/launch_actions.dart';
+import 'package:pamnot/state/app_controller.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -129,6 +137,63 @@ void main() {
     await pumpEventQueue();
     await expectLater(LaunchActionsBridge.pull(), completes);
     expect(voiceRequests.value, isNull);
+  });
+
+  test('launch: "meeting" eylemi meetingRequests\'i artırır, voiceRequests\'e dokunmaz', () async {
+    mockNative();
+    final before = meetingRequests.value;
+    final runs = shortcutRuns.value;
+    pending = 'meeting';
+    LaunchActionsBridge.start();
+    await pumpEventQueue();
+    expect(meetingRequests.value, before + 1);
+    expect(voiceRequests.value, isNull);
+    // The guide's shortcut step counts the voice shortcut only.
+    expect(shortcutRuns.value, runs);
+    expect(pending, isNull);
+
+    // Again while the app is open: one more each time.
+    pending = 'meeting';
+    await nativeSendsActionAvailable();
+    await pumpEventQueue();
+    expect(meetingRequests.value, before + 2);
+    expect(voiceRequests.value, isNull);
+
+    // The voice shortcut leaves meetingRequests alone.
+    pending = 'voice';
+    await nativeSendsActionAvailable();
+    await pumpEventQueue();
+    expect(meetingRequests.value, before + 2);
+    expect(voiceRequests.value, VoiceRequest.listen);
+  });
+
+  testWidgets('launch: pamnot://toplanti ve pamnot://meeting bağlantıları meetingRequests\'i değiştirmez',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = null;
+    await initializeDateFormatting();
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final c = AppController(
+      store: MemoryStore({'settings': jsonEncode(const AppSettings(language: AppLanguage.tr).toJson())}),
+      clock: () => DateTime(2026, 11, 27, 9),
+    );
+    await tester.runAsync(c.load);
+    await tester.pumpWidget(PamnotApp(controller: c));
+    await tester.pumpAndSettle();
+
+    final before = meetingRequests.value;
+    for (final link in ['pamnot://toplanti', 'pamnot://meeting', 'pamnot://meeting?start=1']) {
+      final msg = const JSONMethodCodec().encodeMethodCall(MethodCall('pushRouteInformation', {'location': link}));
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage('flutter/navigation', msg, (_) {});
+      await tester.pumpAndSettle();
+      expect(meetingRequests.value, before, reason: link);
+      expect(voiceRequests.value, isNull, reason: link);
+    }
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 3));
+    c.dispose();
   });
 
   test('iOS dışında kanal hiç çağrılmaz', () async {

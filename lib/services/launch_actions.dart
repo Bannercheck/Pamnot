@@ -25,6 +25,11 @@ final voiceRequests = ValueNotifier<VoiceRequest?>(null);
 /// HomeShell marks the guide's shortcut step done from it.
 final shortcutRuns = ValueNotifier<int>(0);
 
+/// Goes up by one each time the "Listen to Meeting" App Intent (the
+/// 'meeting' action) arrives. Only the intent raises it: no pamnot:// link
+/// can start listening to a meeting.
+final meetingRequests = ValueNotifier<int>(0);
+
 /// The Dart side of ios/Runner/PamnotLaunchBridge.swift. The native side
 /// holds one pending action; Dart takes it with `takePendingAction`, and is
 /// told with `actionAvailable` when one arrives while Dart is running. So a
@@ -48,8 +53,9 @@ abstract final class LaunchActionsBridge {
 
   /// Takes the pending action, if any: 'voice' (the App Intent) becomes a
   /// [VoiceRequest.listen] request, 'voice-link' (a pamnot://ses or
-  /// pamnot://voice link) a [VoiceRequest.link] one; other actions are
-  /// ignored. Does nothing outside iOS.
+  /// pamnot://voice link) a [VoiceRequest.link] one, 'meeting' (the
+  /// "Listen to Meeting" App Intent) raises [meetingRequests]; other actions
+  /// are ignored. Does nothing outside iOS.
   static Future<void> pull() async {
     if (!_available) return;
     try {
@@ -60,6 +66,7 @@ abstract final class LaunchActionsBridge {
         _ => null,
       };
       if (action == 'voice') shortcutRuns.value++;
+      if (action == 'meeting') meetingRequests.value++;
       if (request != null) voiceRequests.value = request;
     } on MissingPluginException {
       // The bridge is not registered (widget tests).
