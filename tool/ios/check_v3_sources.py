@@ -48,6 +48,10 @@ REQUIRED = {
         "SystemLanguageModel",
         "@Generable",
         "isBatteryMonitoringEnabled = false",
+        # A stop during setup cancels it: the microphone never opens after the user stopped.
+        "setup.cancel()",
+        "Task.isCancelled",
+        ".startListening()",
     ],
     # The listening session the plugin drives (split out to keep each file under 400 lines).
     "MeetingTranscription.swift": [
@@ -61,6 +65,10 @@ REQUIRED = {
         "interruptionNotification",
         "finalizeAndFinishThroughEndOfInput()",
         "setActive(false, options: .notifyOthersOnDeactivation)",
+        # Setup (model download + analyzer) is separate from opening the microphone.
+        "static func prepare(",
+        "func startListening()",
+        "Task.checkCancellation()",
     ],
 }
 
@@ -70,7 +78,8 @@ REQUIRED = {
 MEETING_FORBIDDEN = ["AVAudioFile", "AVAudioRecorder", "URLSession", "SFSpeechRecognizer"]
 FORBIDDEN = {
     "PamnotMeetingPlugin.swift": MEETING_FORBIDDEN,
-    "MeetingTranscription.swift": MEETING_FORBIDDEN,
+    # `start` used to download the model and open the microphone in one step.
+    "MeetingTranscription.swift": MEETING_FORBIDDEN + ["static func start("],
 }
 
 ERROR_CODES = {"bad_args", "unsupported", "no_account", "busy", "not_found", "failed"}

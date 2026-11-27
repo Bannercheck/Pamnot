@@ -33,11 +33,13 @@ final class PamnotMeetingPlugin: NSObject, FlutterPlugin {
   private var channel: FlutterMethodChannel?
   /// The running `MeetingTranscription` (iOS 26 only, so it is stored untyped).
   private var transcription: AnyObject?
-  /// From `start` until its session runs or has failed.
-  private var starting = false
-  /// `stop` calls that arrived while `start` was still setting up; answered once it ends.
-  private var pendingStops: [FlutterResult] = []
-  /// The last `stop`: the next `start` waits for it to give the audio session back.
+  /// The setup of the current `start` (permission, model, analyzer, microphone) until its
+  /// session runs or has failed. A `stop` meanwhile cancels it before the microphone opens.
+  private var startTask: Task<Void, Never>?
+  /// The pending `start` call's result; answered once, by the setup or by a `stop`.
+  private var startResult: FlutterResult?
+  /// The last `stop` or cancelled setup: the next `start` waits for it to give the audio
+  /// session and the analyzer back.
   private var stopTask: Task<Void, Never>?
   private var batteryObserver: NSObjectProtocol?
 
@@ -187,7 +189,7 @@ extension PamnotMeetingPlugin {
       stop(result: result)
     default:
       guard let session = transcription as? MeetingTranscription else {
-        if starting {
+        if startTask != nil {
           result(FlutterError(code: "busy", message: "Listening is still starting", details: nil))
         } else {
           result(nil)
@@ -210,55 +212,78 @@ extension PamnotMeetingPlugin {
 
   @MainActor
   private func start(locale: String, result: @escaping FlutterResult) {
-    guard transcription == nil, !starting else {
+    guard transcription == nil, startTask == nil else {
       result(FlutterError(code: "busy", message: "Already listening", details: nil))
       return
     }
-    starting = true
+    startResult = result
     let previousStop = stopTask
-    Task { @MainActor in
+    startTask = Task { @MainActor in
       await previousStop?.value
       let session = await openSession(locale: locale)
-      let stops = pendingStops
-      pendingStops = []
+      // A `stop` cancelled this setup and already answered both calls; it owns no state now.
+      if Task.isCancelled {
+        await session?.stop()
+        return
+      }
       if let session {
-        if stops.isEmpty {
+        do {
+          try await session.startListening()
+          if Task.isCancelled {
+            await session.stop()
+            return
+          }
           transcription = session
           startBatteryReports()
-        } else {
-          await session.stop()
+        } catch {
+          emitError("failed")
         }
       }
-      starting = false
-      result(nil)
-      for stop in stops { stop(nil) }
+      finishStart()
     }
   }
 
+  /// Ends the pending `start`: clears the setup and answers its call.
+  @MainActor
+  private func finishStart() {
+    startTask = nil
+    let result = startResult
+    startResult = nil
+    result?(nil)
+  }
+
+  /// Returns a prepared session with the microphone still closed, or nil after an error event.
   @MainActor
   private func openSession(locale: String) async -> MeetingTranscription? {
+    guard !Task.isCancelled else { return nil }
     guard await AVAudioApplication.requestRecordPermission() else {
-      emitError("mic_denied")
+      if !Task.isCancelled { emitError("mic_denied") }
       return nil
     }
+    guard !Task.isCancelled else { return nil }
     do {
-      return try await MeetingTranscription.start(
+      return try await MeetingTranscription.prepare(
         localeID: locale,
         emit: { [weak self] event in self?.emit(event) },
         onFailure: { [weak self] in self?.sessionFailed() }
       )
     } catch let failure as MeetingTranscription.Failure {
-      emitError(failure.code)
+      if !Task.isCancelled { emitError(failure.code) }
     } catch {
-      emitError("failed")
+      if !Task.isCancelled { emitError("failed") }
     }
     return nil
   }
 
   @MainActor
   private func stop(result: @escaping FlutterResult) {
-    if starting {
-      pendingStops.append(result)
+    if let setup = startTask {
+      // Still setting up: the microphone has not opened and now never will. The cancelled
+      // setup closes its analyzer in the background; the next `start` waits for that.
+      setup.cancel()
+      stopTask = setup
+      finishStart()
+      result(nil)
       return
     }
     guard let session = transcription as? MeetingTranscription else {

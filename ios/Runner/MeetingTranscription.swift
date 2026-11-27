@@ -30,9 +30,13 @@ final class MeetingTranscription {
   private var observers: [NSObjectProtocol] = []
   private var isPaused = false
   private var isStopping = false
+  /// Set once `startListening` has activated the audio session.
+  private var isListening = false
 
-  /// SpeechTranscriber where the device has it, DictationTranscriber otherwise.
-  static func start(
+  /// Downloads the language model when missing and starts the analyzer; the microphone stays
+  /// closed until `startListening`. SpeechTranscriber where the device has it,
+  /// DictationTranscriber otherwise. Throws `CancellationError` when its task is cancelled.
+  static func prepare(
     localeID: String, emit: @escaping ([String: Any]) -> Void, onFailure: @escaping () -> Void
   ) async throws -> MeetingTranscription {
     let locale = Locale(identifier: localeID)
@@ -57,13 +61,18 @@ final class MeetingTranscription {
         Reading(text: String($0.text.characters), isFinal: $0.isFinal, start: $0.range.start)
       }
     }
+    return session
+  }
+
+  /// Opens the microphone. On failure the session is already stopped.
+  func startListening() async throws {
+    guard !isStopping else { throw Failure(code: "failed") }
     do {
-      try session.startAudio()
+      try startAudio()
     } catch {
-      await session.stop()
+      await stop()
       throw Failure(code: "failed")
     }
-    return session
   }
 
   private init(
@@ -74,8 +83,10 @@ final class MeetingTranscription {
         try await request.downloadAndInstall()
       }
     } catch {
+      try Task.checkCancellation()
       throw Failure(code: "model_unavailable")
     }
+    try Task.checkCancellation()
     guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules) else {
       throw Failure(code: "failed")
     }
@@ -129,6 +140,7 @@ final class MeetingTranscription {
     let audioSession = AVAudioSession.sharedInstance()
     try audioSession.setCategory(.record, mode: .default)
     try audioSession.setActive(true)
+    isListening = true
     try installTap()
     engine.prepare()
     try engine.start()
@@ -242,12 +254,16 @@ final class MeetingTranscription {
     isStopping = true
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     observers = []
-    engine.stop()
-    engine.inputNode.removeTap(onBus: 0)
+    if isListening {
+      engine.stop()
+      engine.inputNode.removeTap(onBus: 0)
+    }
     input.finish()
     try? await analyzer.finalizeAndFinishThroughEndOfInput()
     await resultsTask?.value
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    if isListening {
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
   }
 }
 
