@@ -2,3 +2,6 @@
 "Add a ${applicationName} task" = "Add a ${applicationName} task";
 "New task in ${applicationName}" = "New task in ${applicationName}";
 "Add a voice task in ${applicationName}" = "Add a voice task in ${applicationName}";
+"Listen to a meeting in ${applicationName}" = "Listen to a meeting in ${applicationName}";
+"Start meeting notes in ${applicationName}" = "Start meeting notes in ${applicationName}";
+"Take meeting notes with ${applicationName}" = "Take meeting notes with ${applicationName}";

@@ -4,11 +4,11 @@
 Covers Info.plist, the privacy manifest, the en/tr .strings tables, the App Shortcut
 phrases in VoiceTaskIntent.swift, the launch-bridge registration in AppDelegate.swift and
 the bridge's two actions ("voice" from the App Intent only, "voice-link" for pamnot:// links),
-the Reduce Transparency bridge (channel 'app.pamnot/a11y') and its registration, and the
+the meeting bridge's registration and its App Intent ("meeting"), the Reduce Transparency bridge (channel 'app.pamnot/a11y') and its registration, and the
 AlarmKit bridge (channel 'app.pamnot/alarm'), its permission text, button titles and registration,
 the calendar permission texts (iOS 17+ full access and the iOS 16 key), and the Picture in
 Picture bridge for the guide video (channel 'app.pamnot/pip'), its registration and the one
-background mode it needs (UIBackgroundModes exactly ["audio"]).
+background mode (UIBackgroundModes exactly ["audio"]; meeting listening and the guide video's PiP).
 Standard library only. Prints every failure and exits 1; prints `ios config ok` on success.
 
 Usage: python3 tool/ios/check_ios_config.py
@@ -39,8 +39,8 @@ CALENDAR_TEXT = {
 }
 PERMISSION_TEXT = {
     "en": {
-        MIC_KEY: "Pamnot uses the microphone to hear what you say when you add a task by voice. "
-        "No audio is saved.",
+        MIC_KEY: "Pamnot uses the microphone to hear what you say when you add a task by voice, "
+        "and to turn a meeting into text when you start listening. No audio is saved.",
         SPEECH_KEY: "Pamnot uses speech recognition to turn the task you say into text. "
         "Your voice may be sent to Apple for this.",
         ALARM_KEY: "Pamnot rings an alarm at the time you set for a task or reminder.",
@@ -48,8 +48,8 @@ PERMISSION_TEXT = {
         CALENDAR_LEGACY_KEY: CALENDAR_TEXT["en"],
     },
     "tr": {
-        MIC_KEY: "Pamnot, sesle görev eklerken söylediklerini duymak için mikrofonu kullanır. "
-        "Ses kaydı saklanmaz.",
+        MIC_KEY: "Pamnot, sesle görev eklerken söylediğini duymak ve dinlemeyi başlattığında "
+        "toplantıyı yazıya dökmek için mikrofonu kullanır. Ses kaydedilmez.",
         SPEECH_KEY: "Pamnot, söylediğin görevi yazıya çevirmek için konuşma tanımayı kullanır. "
         "Sesin bunun için Apple'a gönderilebilir.",
         ALARM_KEY: "Pamnot, bir görev ya da hatırlatıcı için seçtiğin saatte alarm çalar.",
@@ -64,8 +64,9 @@ FORBIDDEN_INFO_KEYS = (
     "NSUserNotificationsUsageDescription",
     "UIRequiresFullScreen",
 )
-# Only for the guide video's Picture in Picture (design §10, compliance doc §4.1); the video is
-# muted and the microphone never listens in the background.
+# Meeting listening keeps going with the screen locked (iOS shows its microphone indicator) and
+# starts only from the user's "Dinlemeyi başlat" tap or the Listen to Meeting intent; the guide
+# video's Picture in Picture also needs it (muted). Voice tasks never listen in the background.
 EXPECTED_BACKGROUND_MODES = ["audio"]
 EXPECTED_URL_TYPE = {
     "CFBundleTypeRole": "Editor",
@@ -79,8 +80,16 @@ EXPECTED_PRIVACY_APIS = {
 
 APP_NAME_SWIFT = r"\(.applicationName)"
 APP_NAME_STRINGS = "${applicationName}"
-EXPECTED_TITLE = "Add Voice Task"
-EXPECTED_PHRASE_COUNT = 4
+# One entry per App Intent file: its title (with the Turkish translation), the launch action its
+# perform() asks for, and how many App Shortcut phrases PamnotShortcuts gives it.
+INTENTS = (
+    {"file": "VoiceTaskIntent.swift", "type": "VoiceTaskIntent", "title": "Add Voice Task",
+     "title_tr": "Sesle Görev Ekle", "action": "voice", "phrases": 4},
+    {"file": "MeetingListenIntent.swift", "type": "MeetingListenIntent", "title": "Listen to Meeting",
+     "title_tr": "Toplantıyı Dinle", "action": "meeting", "phrases": 3,
+     "description": "Opens Pamnot and starts turning the meeting into text."},
+)
+SHORTCUTS_FILE = "VoiceTaskIntent.swift"
 # The alarm's button titles (PamnotAlarmPlugin.swift passes the keys to AlarmButton).
 ALARM_BUTTONS = {
     "en": {"alarm.stop": "Stop", "alarm.snooze": "Snooze"},
@@ -247,7 +256,7 @@ def check_strings_tables():
     return tables
 
 
-# 4. VoiceTaskIntent.swift -------------------------------------------------------------------
+# 4. App Intents and PamnotShortcuts ---------------------------------------------------------
 
 def strip_swift_comments(source):
     """Removes // and /* */ comments, leaving string literals untouched."""
@@ -295,50 +304,91 @@ def bracketed(source, start, opening, closing):
     return None, -1
 
 
-def check_intent(tables):
-    raw = read_text(RUNNER / "VoiceTaskIntent.swift")
+def check_intent_file(tables, intent):
+    """Title, description and perform() of one App Intent file."""
+    name = intent["file"]
+    raw = read_text(RUNNER / name)
     if raw is None:
         return
     source = strip_swift_comments(raw)
-    if 'PamnotLaunchBridge.shared.request("voice")' not in source:
-        fail('VoiceTaskIntent.swift: perform() must call PamnotLaunchBridge.shared.request("voice")')
+    if f"struct {intent['type']}: AppIntent" not in source:
+        fail(f"{name}: struct {intent['type']}: AppIntent not found")
+    request = f'PamnotLaunchBridge.shared.request("{intent["action"]}")'
+    if request not in source:
+        fail(f"{name}: perform() must call {request}")
+    if "@MainActor" not in source:
+        fail(f"{name}: perform() must run on the main actor")
+    if "static var openAppWhenRun: Bool { true }" not in source:
+        fail(f"{name}: openAppWhenRun must be true")
     for word in ("shortTitle", "systemImageName", "#available"):
         if word in source:
-            fail(f"VoiceTaskIntent.swift: {word} must not be used (iOS 16 AppShortcut initializer)")
+            fail(f"{name}: {word} must not be used (plain AppShortcut initializer)")
 
     title = re.search(r'static\s+let\s+title\s*:\s*LocalizedStringResource\s*=\s*"([^"]*)"', source)
     found_title = title.group(1) if title else None
-    if found_title != EXPECTED_TITLE:
-        fail(f"VoiceTaskIntent.swift: title must be {EXPECTED_TITLE!r}, found {found_title!r}")
+    if found_title != intent["title"]:
+        fail(f"{name}: title must be {intent['title']!r}, found {found_title!r}")
     if found_title and len(found_title.split()) > 3:
-        fail(f"VoiceTaskIntent.swift: title {found_title!r} is longer than three words "
-             "(HIG Action button)")
+        fail(f"{name}: title {found_title!r} is longer than three words (HIG Action button)")
     description = re.search(r'IntentDescription\(\s*"((?:[^"\\]|\\.)*)"', source)
+    found_description = unescape(description.group(1)) if description else None
+    if found_description is None:
+        fail(f"{name}: no IntentDescription(\"...\") found")
+    elif "description" in intent and found_description != intent["description"]:
+        fail(f"{name}: description must be {intent['description']!r}, found {found_description!r}")
 
     for lang in LANGS:
         localizable = tables["Localizable"][lang]
         if localizable is None:
             continue
-        if EXPECTED_TITLE not in localizable:
-            fail(f"{lang}.lproj/Localizable.strings: missing the title key {EXPECTED_TITLE!r}")
-        if description and unescape(description.group(1)) not in localizable:
+        expected = intent["title"] if lang == "en" else intent["title_tr"]
+        if localizable.get(intent["title"]) != expected:
+            fail(f"{lang}.lproj/Localizable.strings: title key {intent['title']!r} must be "
+                 f"{expected!r}, found {localizable.get(intent['title'])!r}")
+        if found_description is not None and found_description not in localizable:
             fail(f"{lang}.lproj/Localizable.strings: missing the description key "
-                 f"{description.group(1)!r}")
+                 f"{found_description!r}")
 
-    phrases_at = source.find("phrases:")
-    body, _ = bracketed(source, phrases_at, "[", "]") if phrases_at != -1 else (None, -1)
-    if body is None:
-        fail("VoiceTaskIntent.swift: no `phrases: [...]` list found")
+
+def shortcut_phrases(source, intent):
+    """The phrases of the AppShortcut whose intent is `intent["type"]()`, or None."""
+    marker = re.search(r"intent:\s*" + re.escape(intent["type"]) + r"\(\)", source)
+    if not marker:
+        return None
+    # The phrase list must belong to this AppShortcut: no other `AppShortcut(` in between.
+    phrases_at = source.find("phrases:", marker.end())
+    if phrases_at == -1 or "AppShortcut(" in source[marker.end():phrases_at]:
+        return None
+    body, _ = bracketed(source, phrases_at, "[", "]")
+    return None if body is None else SWIFT_STRING.findall(body)
+
+
+def check_shortcuts(tables):
+    raw = read_text(RUNNER / SHORTCUTS_FILE)
+    if raw is None:
         return
-    phrases = SWIFT_STRING.findall(body)
-    if len(phrases) != EXPECTED_PHRASE_COUNT:
-        fail(f"VoiceTaskIntent.swift: expected {EXPECTED_PHRASE_COUNT} phrases, found {len(phrases)}")
-    for phrase in phrases:
-        if APP_NAME_SWIFT not in phrase:
-            fail(f"VoiceTaskIntent.swift: phrase {phrase!r} does not contain {APP_NAME_SWIFT}")
-        if re.search(r"\bsiri\b", phrase, re.IGNORECASE):
-            fail(f"VoiceTaskIntent.swift: phrase {phrase!r} contains 'Siri'")
-    keys = {phrase.replace(APP_NAME_SWIFT, APP_NAME_STRINGS) for phrase in phrases}
+    source = strip_swift_comments(raw)
+    if source.count("AppShortcut(") != len(INTENTS):
+        fail(f"{SHORTCUTS_FILE}: PamnotShortcuts must have exactly {len(INTENTS)} AppShortcut entries, "
+             f"found {source.count('AppShortcut(')}")
+    keys = set()
+    for intent in INTENTS:
+        phrases = shortcut_phrases(source, intent)
+        if phrases is None:
+            fail(f"{SHORTCUTS_FILE}: no `AppShortcut(intent: {intent['type']}(), phrases: [...])` found")
+            continue
+        if len(phrases) != intent["phrases"]:
+            fail(f"{SHORTCUTS_FILE}: expected {intent['phrases']} phrases for {intent['type']}, "
+                 f"found {len(phrases)}")
+        for phrase in phrases:
+            if APP_NAME_SWIFT not in phrase:
+                fail(f"{SHORTCUTS_FILE}: phrase {phrase!r} does not contain {APP_NAME_SWIFT}")
+            if re.search(r"\bsiri\b", phrase, re.IGNORECASE):
+                fail(f"{SHORTCUTS_FILE}: phrase {phrase!r} contains 'Siri'")
+            key = phrase.replace(APP_NAME_SWIFT, APP_NAME_STRINGS)
+            if key in keys:
+                fail(f"{SHORTCUTS_FILE}: phrase {phrase!r} is used twice")
+            keys.add(key)
 
     for lang in LANGS:
         shortcuts = tables["AppShortcuts"][lang]
@@ -358,11 +408,17 @@ def check_intent(tables):
                      "(it must stay bare: 'Pamnot ile ...')")
 
 
+def check_intents(tables):
+    for intent in INTENTS:
+        check_intent_file(tables, intent)
+    check_shortcuts(tables)
+
+
 # 5. AppDelegate.swift -----------------------------------------------------------------------
 
 # Bridges AppDelegate registers on the UI engine only, after the background-engine callback.
 UI_ENGINE_BRIDGES = ("PamnotLaunchBridge", "PamnotAccessibilityBridge", "PamnotAlarmPlugin",
-                     "PamnotPipPlugin")
+                     "PamnotPipPlugin", "PamnotMeetingPlugin")
 
 
 def check_app_delegate():
@@ -514,7 +570,7 @@ def main():
     check_info_plist()
     check_privacy_manifest()
     tables = check_strings_tables()
-    check_intent(tables)
+    check_intents(tables)
     check_app_delegate()
     check_bridge()
     check_accessibility_bridge()

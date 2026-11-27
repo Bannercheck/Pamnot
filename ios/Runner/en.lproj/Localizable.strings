@@ -1,4 +1,6 @@
 "Add Voice Task" = "Add Voice Task";
 "Opens Pamnot and listens so you can add a task by voice." = "Opens Pamnot and listens so you can add a task by voice.";
+"Listen to Meeting" = "Listen to Meeting";
+"Opens Pamnot and starts turning the meeting into text." = "Opens Pamnot and starts turning the meeting into text.";
 "alarm.stop" = "Stop";
 "alarm.snooze" = "Snooze";

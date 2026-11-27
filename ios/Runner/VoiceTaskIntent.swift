@@ -32,5 +32,13 @@ struct PamnotShortcuts: AppShortcutsProvider {
         "Add a voice task in \(.applicationName)",
       ]
     )
+    AppShortcut(
+      intent: MeetingListenIntent(),
+      phrases: [
+        "Listen to a meeting in \(.applicationName)",
+        "Start meeting notes in \(.applicationName)",
+        "Take meeting notes with \(.applicationName)",
+      ]
+    )
   }
 }
