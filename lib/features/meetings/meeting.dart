@@ -20,7 +20,7 @@ class MeetingSegment {
     final text = j['text'];
     if (start is! num || text is! String) return null;
     return MeetingSegment(
-      start: Duration(milliseconds: start < 0 ? 0 : start.toInt()),
+      start: _millis(start),
       text: clipText(text, Meeting.maxSegmentChars),
     );
   }
@@ -43,6 +43,9 @@ class Meeting {
   static const maxTitle = 500;
   static const maxSegments = 5000;
   static const maxSegmentChars = 4000;
+
+  /// The longest duration or paragraph start a stored meeting can carry.
+  static const maxDuration = Duration(hours: 24);
 
   final String id;
   final String title;
@@ -103,12 +106,11 @@ class Meeting {
   /// skipped and every length is capped, so a hostile document cannot grow
   /// without bound.
   factory Meeting.fromJson(Map<String, Object?> j) {
-    final duration = j['duration'];
     return Meeting(
       id: _required<String>(j, 'id'),
       title: clipText(_required<String>(j, 'title'), maxTitle),
       startedAt: _date(j, 'startedAt'),
-      duration: Duration(milliseconds: duration is num && duration > 0 ? duration.toInt() : 0),
+      duration: _millis(j['duration']),
       locale: _required<String>(j, 'locale'),
       segments: switch (j['segments']) {
         final List<Object?> list =>
@@ -133,6 +135,15 @@ T _required<T>(Map<String, Object?> j, String key) {
 
 DateTime _date(Map<String, Object?> j, String key) =>
     DateTime.tryParse(_required<String>(j, key)) ?? (throw FormatException('Meeting: bad $key'));
+
+/// [v] read as milliseconds: zero when it is not a finite number, otherwise
+/// clamped to 0..[Meeting.maxDuration] so a hostile or corrupt value can
+/// neither throw nor overflow [Duration].
+Duration _millis(Object? v) {
+  if (v is! num || !v.isFinite || v <= 0) return Duration.zero;
+  final max = Meeting.maxDuration.inMilliseconds;
+  return Duration(milliseconds: v >= max ? max : v.toInt());
+}
 
 /// [text] cut to at most [max] UTF-16 code units, never splitting a
 /// surrogate pair.

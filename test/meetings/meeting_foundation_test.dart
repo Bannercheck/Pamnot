@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -77,6 +79,40 @@ void main() {
     expect(m.segments.map((s) => s.text), ['iyi', 'eksi']);
     expect(m.segments.last.start, Duration.zero);
     expect(m.addedTaskIds, ['t1', 't2']);
+  });
+
+  test('Meeting.fromJson: sonlu olmayan ya da aşırı büyük süre 0..24 saate sıkıştırılır, hata atmaz', () {
+    final j = sample().toJson();
+    for (final bad in [double.infinity, double.negativeInfinity, double.nan]) {
+      final m = Meeting.fromJson({
+        ...j,
+        'duration': bad,
+        'segments': [
+          {'start': bad, 'text': 'x'},
+        ],
+      });
+      expect(m.duration, Duration.zero, reason: '$bad');
+      expect(m.segments.single.start, Duration.zero, reason: '$bad');
+    }
+    final huge = Meeting.fromJson({
+      ...j,
+      'duration': 1e300,
+      'segments': [
+        {'start': 1e300, 'text': 'x'},
+        {'start': 90000000, 'text': 'y'},
+        {'start': 1500.7, 'text': 'z'},
+      ],
+    });
+    expect(huge.duration, Meeting.maxDuration);
+    expect(huge.segments.map((s) => s.start),
+        [Meeting.maxDuration, Meeting.maxDuration, const Duration(milliseconds: 1500)]);
+    // A JSON literal that overflows a double decodes to Infinity.
+    final decoded = Meeting.fromJson({
+      ...j,
+      ...jsonDecode('{"duration": 1e999, "segments": [{"start": 1e999, "text": "x"}]}') as Map<String, Object?>,
+    });
+    expect(decoded.duration, Duration.zero);
+    expect(decoded.segments.single.start, Duration.zero);
   });
 
   test("Meeting.fromJson: 5 001 paragraf 5 000'e, 4 001 karakterlik paragraf 4 000'e, 501 karakter başlık 500'e kırpılır",
