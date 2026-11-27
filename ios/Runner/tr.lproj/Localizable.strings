@@ -1,4 +1,6 @@
 "Add Voice Task" = "Sesle Görev Ekle";
 "Opens Pamnot and listens so you can add a task by voice." = "Pamnot'u açar ve görevi sesle eklemen için dinler.";
+"Listen to Meeting" = "Toplantıyı Dinle";
+"Opens Pamnot and starts turning the meeting into text." = "Pamnot'u açar ve toplantıyı yazıya dökmeye başlar.";
 "alarm.stop" = "Kapat";
 "alarm.snooze" = "Ertele";

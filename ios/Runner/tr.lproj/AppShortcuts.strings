@@ -2,3 +2,6 @@
 "Add a ${applicationName} task" = "${applicationName} görevi ekle";
 "New task in ${applicationName}" = "Yeni ${applicationName} görevi";
 "Add a voice task in ${applicationName}" = "${applicationName} ile sesle görev ekle";
+"Listen to a meeting in ${applicationName}" = "${applicationName} ile toplantıyı dinle";
+"Start meeting notes in ${applicationName}" = "${applicationName} toplantı notunu başlat";
+"Take meeting notes with ${applicationName}" = "${applicationName} ile toplantı notu al";

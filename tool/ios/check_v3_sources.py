@@ -34,13 +34,44 @@ RUNNER = ROOT / "ios" / "Runner"
 FEATURES = ROOT / "lib" / "features"
 
 # Later v3 Swift tasks append their file name here.
-V3_SWIFT = []
+V3_SWIFT = ["PamnotMeetingPlugin.swift", "MeetingTranscription.swift", "MeetingListenIntent.swift"]
 
 # File name -> strings that must appear (after comments are removed).
-REQUIRED = {}
+REQUIRED = {
+    # Meeting notes (design §4): the channel, iOS 26 gate, battery and suggestions.
+    "PamnotMeetingPlugin.swift": [
+        '"app.pamnot/meeting"',
+        "#if canImport(Speech)",
+        "#if canImport(FoundationModels)",
+        "#available(iOS 26.0, *)",
+        '"needsIos26"',
+        "SystemLanguageModel",
+        "@Generable",
+        "isBatteryMonitoringEnabled = false",
+    ],
+    # The listening session the plugin drives (split out to keep each file under 400 lines).
+    "MeetingTranscription.swift": [
+        "#if canImport(Speech)",
+        "@available(iOS 26.0, *)",
+        "SpeechAnalyzer",
+        "SpeechTranscriber",
+        "DictationTranscriber",
+        "AssetInventory",
+        "supportedLocale(equivalentTo:",
+        "interruptionNotification",
+        "finalizeAndFinishThroughEndOfInput()",
+        "setActive(false, options: .notifyOthersOnDeactivation)",
+    ],
+}
 
 # File name -> strings that must not appear (after comments are removed).
-FORBIDDEN = {}
+# Meeting audio is never written to a file, nothing goes over the network, and the old
+# server-capable recognizer is not used.
+MEETING_FORBIDDEN = ["AVAudioFile", "AVAudioRecorder", "URLSession", "SFSpeechRecognizer"]
+FORBIDDEN = {
+    "PamnotMeetingPlugin.swift": MEETING_FORBIDDEN,
+    "MeetingTranscription.swift": MEETING_FORBIDDEN,
+}
 
 ERROR_CODES = {"bad_args", "unsupported", "no_account", "busy", "not_found", "failed"}
 
