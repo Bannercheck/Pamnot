@@ -11,6 +11,8 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'app.dart';
 import 'core/motivation.dart';
 import 'data/store.dart';
+import 'features/features.dart';
+import 'features/meetings/meeting_engine.dart';
 import 'features/overdue/overdue_inbox.dart';
 import 'features/overdue/overdue_notice.dart';
 import 'prediction/word_predictor.dart';
@@ -61,7 +63,11 @@ Future<void> main() async {
   // The same documents the background Done action writes to.
   final overdueInbox = OverdueInbox(KeyValueStore.platformDefault());
   _listenForOverdueDone(controller, overdueInbox);
-  runApp(PamnotApp(controller: controller, overdueInbox: overdueInbox));
+  // Building the engine asks for nothing; the microphone waits for "Start
+  // listening".
+  final features = Features(app: controller, meetingEngine: createMeetingEngine());
+  runApp(PamnotApp(controller: controller, features: features, overdueInbox: overdueInbox));
+  unawaited(features.meetings.load().catchError((Object e) => debugPrint('Meetings unreadable: ${e.runtimeType}')));
   unawaited(applyOverdueInbox(controller, overdueInbox));
 
   // Everything below is off the critical path to the first frame.

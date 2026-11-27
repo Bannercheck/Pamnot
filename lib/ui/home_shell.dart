@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../features/meetings/meeting_listen_page.dart';
 import '../features/overdue/overdue_page.dart';
 import '../features/overdue/snooze_sheet.dart';
 import '../l10n/strings.dart';
@@ -40,6 +41,9 @@ class _HomeShellState extends State<HomeShell> {
   /// Tabs are built the first time they are opened, then kept alive.
   final Set<int> _visited = {0};
 
+  /// The last [meetingRequests] value acted on.
+  int _meetingRequestsSeen = 0;
+
   /// 0 Today, 1 Notes, 2 Matrix, 3 Plan (Reminders live inside Plan).
   static const _pages = <Widget>[TodayPage(), NotesPage(), MatrixPage(), PlannerPage()];
 
@@ -51,12 +55,14 @@ class _HomeShellState extends State<HomeShell> {
     notificationTaps.addListener(_onNotification);
     voiceRequests.addListener(_onVoiceRequest);
     shortcutRuns.addListener(_onShortcutRun);
+    meetingRequests.addListener(_onMeetingRequest);
     // A tap or a voice request that launched the app may have arrived before
     // this shell existed.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _onNotification();
       _onVoiceRequest();
       _onShortcutRun();
+      _onMeetingRequest();
     });
   }
 
@@ -65,6 +71,7 @@ class _HomeShellState extends State<HomeShell> {
     notificationTaps.removeListener(_onNotification);
     voiceRequests.removeListener(_onVoiceRequest);
     shortcutRuns.removeListener(_onShortcutRun);
+    meetingRequests.removeListener(_onMeetingRequest);
     super.dispose();
   }
 
@@ -107,6 +114,21 @@ class _HomeShellState extends State<HomeShell> {
       return;
     }
     unawaited(VoiceCapturePage.open(context, autoListen: listen));
+  }
+
+  /// "Listen to Meeting" (also before this shell existed): Notes, its
+  /// Meetings half, and the listening screen, which starts listening. Ignored
+  /// while that screen is open. Voice task capture is not involved.
+  void _onMeetingRequest() {
+    final n = meetingRequests.value;
+    if (!mounted || n == _meetingRequestsSeen) return;
+    final raised = n > _meetingRequestsSeen;
+    _meetingRequestsSeen = n;
+    if (!raised) return;
+    notesSection.value = NotesSection.meetings;
+    _go(1);
+    if (MeetingListenPage.isOpen) return;
+    unawaited(MeetingListenPage.open(context, autoStart: true));
   }
 
   /// The shortcut opened Pamnot (also before this shell existed): the
