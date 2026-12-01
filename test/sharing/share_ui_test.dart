@@ -33,6 +33,7 @@ class _SpyShares extends ShareController {
   _SpyShares({required super.app, required super.sync, required super.bridge, required super.store});
 
   bool syncOn = true;
+  bool fail = false;
   final Map<String, ShareInfo> infos = {};
   final List<(String, ShareGroup?)> shared = [];
   final List<String> stops = [], leaves = [];
@@ -50,12 +51,13 @@ class _SpyShares extends ShareController {
   @override
   Future<ShareOutcome> share(String listId, {ShareGroup? group}) async {
     shared.add((listId, group));
-    return ShareOutcome.saved;
+    return fail ? ShareOutcome.failed : ShareOutcome.saved;
   }
 
   @override
   Future<bool> stopSharing(String listId) async {
     stops.add(listId);
+    if (fail) return false;
     infos.remove(listId);
     notifyListeners();
     return true;
@@ -64,6 +66,7 @@ class _SpyShares extends ShareController {
   @override
   Future<bool> leave(String listId) async {
     leaves.add(listId);
+    if (fail) return false;
     infos.remove(listId);
     app.applyRemote(RemoteBatch(removedLists: {listId}));
     notifyListeners();
@@ -240,10 +243,59 @@ void main() {
     await openEditor(tester, 'work');
     expect(find.byKey(const Key('list-share')), findsOneWidget);
     await tap(tester, find.byKey(const Key('list-share')));
-    expect(find.text('Paylaşmak için iCloud eşitlemesi açık olmalı.'), findsOneWidget);
+    // The message sits above the editor sheet, where a tap can reach it.
+    expect(find.text('Paylaşmak için iCloud eşitlemesi açık olmalı.').hitTestable(), findsOneWidget);
     expect(find.text('Grup seç'), findsNothing);
+    await tap(tester, find.widgetWithText(TextButton, 'Tamam'));
+    expect(find.text('Paylaşmak için iCloud eşitlemesi açık olmalı.'), findsNothing);
+    expect(find.byKey(const Key('list-share')).hitTestable(), findsOneWidget);
     expect(bridge.presented, isEmpty);
     expect(bridge.asked, isEmpty);
+    await shutdown(tester, f);
+  });
+
+  testWidgets('düzenleyicide paylaş, durdur ve ayrıl hataları sayfanın üstünde görünür', (tester) async {
+    final app = await newApp(tester);
+    final f = _SpyFeatures(app, FakeShareBridge());
+    f.spy.fail = true;
+    await pump(tester, f, const MatrixPage());
+    final failed = find.text('Paylaşım açılamadı.');
+
+    // Share fails.
+    await openEditor(tester, 'work');
+    await tap(tester, find.byKey(const Key('list-share')));
+    await tap(tester, find.text('Grup olmadan paylaş'));
+    expect(f.spy.shared, hasLength(1));
+    expect(failed.hitTestable(), findsOneWidget);
+    await tap(tester, find.widgetWithText(TextButton, 'Tamam'));
+    expect(failed, findsNothing);
+
+    // Stop sharing fails; the editor stays open.
+    f.spy.infos['work'] = ownerInfo();
+    f.spy.notifyListeners();
+    await tester.pumpAndSettle();
+    await tap(tester, find.byKey(const Key('share-stop')));
+    await tap(tester,
+        find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(TextButton, 'Paylaşımı durdur')));
+    expect(f.spy.stops, ['work']);
+    expect(failed.hitTestable(), findsOneWidget);
+    await tap(tester, find.widgetWithText(TextButton, 'Tamam'));
+    expect(find.byKey(const Key('share-stop')).hitTestable(), findsOneWidget);
+    Navigator.of(tester.element(find.byKey(const Key('share-stop')))).pop();
+    await tester.pumpAndSettle();
+
+    // Leave fails; the list stays.
+    f.spy.infos[_receivedId] = receivedInfo();
+    f.spy.notifyListeners();
+    await tester.pumpAndSettle();
+    await openEditor(tester, _receivedId);
+    await tap(tester, find.byKey(const Key('list-leave')));
+    await tap(tester,
+        find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(TextButton, 'Listeden ayrıl')));
+    expect(f.spy.leaves, [_receivedId]);
+    expect(failed.hitTestable(), findsOneWidget);
+    await tap(tester, find.widgetWithText(TextButton, 'Tamam'));
+    expect(app.lists.any((l) => l.id == _receivedId), isTrue);
     await shutdown(tester, f);
   });
 

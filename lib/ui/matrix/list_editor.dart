@@ -98,19 +98,17 @@ class _ListEditorState extends State<_ListEditor> {
 
   Future<void> _stopSharing() async {
     final s = S.of(context);
-    final m = ScaffoldMessenger.of(context);
     final shares = Features.of(context).shares;
     if (!await confirmShareAction(context, title: s.shareStop, body: s.shareStopConfirm)) return;
-    if (!await shares.stopSharing(widget.list!.id)) m.showSnackBar(SnackBar(content: Text(s.shareFailed)));
+    if (!await shares.stopSharing(widget.list!.id) && mounted) await showShareMessage(context, s.shareFailed);
   }
 
   Future<void> _leave() async {
     final s = S.of(context);
-    final m = ScaffoldMessenger.of(context);
     final shares = Features.of(context).shares;
     if (!await confirmShareAction(context, title: s.shareLeave, body: s.shareLeaveConfirm)) return;
     if (!await shares.leave(widget.list!.id)) {
-      m.showSnackBar(SnackBar(content: Text(s.shareFailed)));
+      if (mounted) await showShareMessage(context, s.shareFailed);
       return;
     }
     if (mounted) Navigator.pop(context);

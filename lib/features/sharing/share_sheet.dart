@@ -17,11 +17,8 @@ Future<void> showShareSheet(BuildContext context, String listId) async {
   final s = S.of(context);
   final shares = Features.of(context).shares;
   final groups = Features.of(context).groups;
-  final messenger = ScaffoldMessenger.of(context);
   if (!shares.canShare(listId)) {
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(s.shareNeedsICloud)));
+    await showShareMessage(context, s.shareNeedsICloud);
     return;
   }
   ShareGroup? group;
@@ -37,11 +34,32 @@ Future<void> showShareSheet(BuildContext context, String listId) async {
     group = choice.group;
   }
   final outcome = await shares.share(listId, group: group);
-  if (outcome == ShareOutcome.failed) {
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(s.shareFailed)));
+  if (outcome == ShareOutcome.failed && context.mounted) {
+    await showShareMessage(context, s.shareFailed);
   }
+}
+
+/// Shows [message] in a dialog with a single "Done" button.
+///
+/// A dialog, not a SnackBar: Share, Stop sharing and Leave are also reached
+/// from the list editor's modal sheet, which would cover a SnackBar drawn on
+/// the Scaffold below it.
+Future<void> showShareMessage(BuildContext context, String message) {
+  final s = S.of(context);
+  return showDialog<void>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      content: Text(message),
+      actions: [
+        TextButton(
+          autofocus: true,
+          style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+          onPressed: () => Navigator.pop(dialog),
+          child: Text(s.done),
+        ),
+      ],
+    ),
+  );
 }
 
 /// What the group picker returned; [group] is null for "without a group".
