@@ -33,6 +33,17 @@ void main() {
     expect((c.id, c.name, c.colorIndex, c.icon, c.order, c.builtIn), ('personal', 'Ben', 0, 'star', 9, true));
   });
 
+  test('Final fix: kurtarılan (yer tutucu) liste bayrağı yalnız doğruyken yazılır; ad değişince düşer', () {
+    const l = TaskList(id: 'x', name: 'Kurtarılan liste', recovered: true);
+    expect(l.toJson()['recovered'], isTrue);
+    expect(TaskList.fromJson(l.toJson()).recovered, isTrue);
+    expect(const TaskList(id: 'y', name: 'Y').toJson().containsKey('recovered'), isFalse);
+    expect(TaskList.fromJson({'id': 'y', 'name': 'Y'}).recovered, isFalse);
+    expect(l.copyWith(order: 3, colorIndex: 1, icon: 'star').recovered, isTrue);
+    expect(l.copyWith(name: 'Kurtarılan liste').recovered, isTrue);
+    expect(l.copyWith(name: 'Kitaplar').recovered, isFalse);
+  });
+
   test('eski görev JSON\'u: liste personal, kutu plan; yüksek öncelik doNow', () {
     final old = {'id': 'a', 'title': 'x', 'priority': 'high', 'createdAt': '2026-11-01T09:00:00.000'};
     final t = TaskItem.fromJson(old);

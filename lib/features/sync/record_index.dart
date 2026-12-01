@@ -145,7 +145,9 @@ class RecordIndex {
     final changed = <String>{};
     final movedFrom = <String, ZoneRef>{};
     for (final MapEntry(:key, value: item) in snapshot.entries) {
-      if (!wants(key)) continue;
+      // A placeholder is neither a change nor a deletion (its key is in the
+      // snapshot): the index keeps what it knows of the real record.
+      if (!wants(key) || item.placeholder) continue;
       final fp = fingerprint(item.json);
       final old = _entries[key];
       if (old != null && !old.deleted && old.fp == fp && old.zone == item.zone) continue;
@@ -169,7 +171,7 @@ class RecordIndex {
     final stamp = _utcNow();
     _entries.clear();
     for (final MapEntry(:key, value: item) in snapshot.entries) {
-      if (_typeOf(key) == null) continue;
+      if (_typeOf(key) == null || item.placeholder) continue;
       final at = item.pristine ? pristineTime : (item.createdAt?.toUtc() ?? stamp);
       _entries[key] = IndexEntry(fp: fingerprint(item.json), updatedAt: at, zone: item.zone, dirty: true);
     }

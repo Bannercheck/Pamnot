@@ -12,6 +12,7 @@ class TaskList {
     this.icon = 'list',
     this.order = 0,
     this.builtIn = false,
+    this.recovered = false,
   });
 
   final String id;
@@ -24,6 +25,12 @@ class TaskList {
 
   /// One of the ready-made lists from [defaults].
   final bool builtIn;
+
+  /// A placeholder rebuilt here for tasks whose list was not known (an
+  /// unreadable lists document, or a list removed while tasks stayed in
+  /// it). It never goes to iCloud, so the real list record always wins;
+  /// giving it a new name makes it a real list (Final fix).
+  final bool recovered;
 
   static const personalId = 'personal';
 
@@ -52,13 +59,16 @@ class TaskList {
     ];
   }
 
-  TaskList copyWith({String? name, int? colorIndex, String? icon, int? order}) => TaskList(
+  /// A copy with the given fields. A placeholder stays one unless its name
+  /// changes.
+  TaskList copyWith({String? name, int? colorIndex, String? icon, int? order, bool? recovered}) => TaskList(
         id: id,
         name: name ?? this.name,
         colorIndex: colorIndex ?? this.colorIndex,
         icon: icon ?? this.icon,
         order: order ?? this.order,
         builtIn: builtIn,
+        recovered: recovered ?? (this.recovered && (name == null || name == this.name)),
       );
 
   Map<String, Object?> toJson() => {
@@ -68,6 +78,8 @@ class TaskList {
         'icon': icon,
         'order': order,
         'builtIn': builtIn,
+        // Only when set, so every other list keeps its fingerprint.
+        if (recovered) 'recovered': true,
       };
 
   factory TaskList.fromJson(Map<String, Object?> j) => TaskList(
@@ -77,5 +89,6 @@ class TaskList {
         icon: (j['icon'] as String?) ?? 'list',
         order: (j['order'] as num?)?.toInt() ?? 0,
         builtIn: j['builtIn'] == true,
+        recovered: j['recovered'] == true,
       );
 }

@@ -188,7 +188,8 @@ void main() {
   });
 
   test(
-    'applyRemote: silinen listenin kalan görevleri ilk listeye düşer; son liste de silinirse varsayılanlar gelir',
+    'applyRemote (third final fix wave F1): silinen listenin kalan görevleri taşınmaz, liste yer tutucu olarak döner; '
+    'son liste de silinirse varsayılanlar gelir',
     () async {
       final c = await boot();
       final second = c.lists[1].id;
@@ -199,14 +200,16 @@ void main() {
           tasks: [TaskItem(id: 'orphan', title: 'Yetim', createdAt: now, listId: 'unknown')],
         ),
       );
-      expect(c.lists.any((l) => l.id == second), isFalse);
-      expect(byId(c, t.id).listId, c.lists.first.id);
-      expect(byId(c, 'orphan').listId, c.lists.first.id);
+      expect(c.lists.singleWhere((l) => l.id == second).recovered, isTrue);
+      expect(c.lists.singleWhere((l) => l.id == 'unknown').recovered, isTrue);
+      expect(byId(c, t.id).listId, second);
+      expect(byId(c, 'orphan').listId, 'unknown');
 
       c.applyRemote(RemoteBatch(removedLists: {for (final l in c.lists) l.id}));
       final defaults = TaskList.defaults(tr: true);
-      expect(c.lists.map((l) => l.id), defaults.map((l) => l.id));
-      expect(byId(c, t.id).listId, c.lists.first.id);
+      // `second` is a ready-made list and comes back as one.
+      expect(c.lists.map((l) => l.id), [...defaults.map((l) => l.id), 'unknown']);
+      expect(byId(c, t.id).listId, second);
     },
   );
 

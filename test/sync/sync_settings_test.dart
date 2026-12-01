@@ -28,6 +28,7 @@ import 'package:pamnot/state/app_controller.dart';
 import 'package:pamnot/state/app_scope.dart';
 import 'package:pamnot/theme/pamnot_theme.dart';
 import 'package:pamnot/ui/common/format.dart';
+import 'package:pamnot/ui/settings/settings_page.dart';
 
 import '../support/sync_harness.dart';
 
@@ -415,6 +416,35 @@ void main() {
 
     await tap(tester, find.text(tr.conflictCopy));
     expect(copied, [text]);
+    await shutdown(tester, f);
+  });
+
+  testWidgets('Final fix (üçüncü dalga F1): liste dosyası okunamadıysa iCloud sayfasında ve Ayarlar\'da bilgi satırı görünür',
+      (tester) async {
+    final settings = const AppSettings(language: AppLanguage.tr, seeded: true);
+    final app = AppController(
+      store: MemoryStore({'settings': jsonEncode(settings.toJson()), 'lists': '{"items": ['}),
+      scheduler: NoopScheduler(),
+      clock: () => now,
+      saveDelay: Duration.zero,
+    );
+    await tester.runAsync(app.load);
+    final f = Features(app: app, syncBridge: LoggingSyncBridge(isSupported: false));
+    await pump(tester, f, const SyncSettingsPage());
+    expect(find.byKey(const Key('lists-rebuilt')), findsOneWidget);
+    expect(find.text(S.tr.listsRebuiltNotice), findsOneWidget);
+    await pump(tester, f, const SettingsPage());
+    await tester.scrollUntilVisible(find.byKey(const Key('lists-rebuilt')), 200);
+    expect(find.text(S.tr.listsRebuiltNotice), findsOneWidget);
+    expect(S.en.listsRebuiltNotice, 'The lists file could not be read; a backup was kept and the lists were rebuilt.');
+    await shutdown(tester, f);
+  });
+
+  testWidgets('Final fix (üçüncü dalga F1): liste dosyası okunabildiyse bilgi satırı yok', (tester) async {
+    final app = await newApp(iCloudSync: false);
+    final f = Features(app: app, syncBridge: LoggingSyncBridge());
+    await pump(tester, f, const SyncSettingsPage());
+    expect(find.byKey(const Key('lists-rebuilt')), findsNothing);
     await shutdown(tester, f);
   });
 

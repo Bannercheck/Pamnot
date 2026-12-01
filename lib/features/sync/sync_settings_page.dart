@@ -11,6 +11,7 @@ import '../features.dart';
 import '../sharing/groups_page.dart';
 import 'archives_page.dart';
 import 'conflicts_page.dart';
+import 'lists_rebuilt_notice.dart';
 import 'sync_archives.dart';
 import 'sync_controller.dart';
 
@@ -50,6 +51,7 @@ class SyncSettingsPage extends StatelessWidget {
         builder: (context, _) {
           final on = app.settings.iCloudSync;
           final children = <Widget>[
+            if (listsRebuilt(app)) const ListsRebuiltNotice(),
             if (!sync.bridge.isSupported)
               ListTile(
                 leading: const Icon(Icons.cloud_off_outlined),

@@ -270,6 +270,8 @@ class SyncInbox {
 
   /// This device's unsent version of a record, as iCloud would get it.
   SyncRecord? _localRecord(RecordType type, String id, SnapshotItem? item, IndexEntry entry) {
+    // A placeholder list is no version of the record: iCloud's wins.
+    if (item != null && item.placeholder) return null;
     if (item != null) return encodeRecord(type, id, item, entry);
     return entry.deleted ? tombstoneRecord(type, id, entry) : null;
   }

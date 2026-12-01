@@ -5,7 +5,7 @@ import 'zone_ref.dart';
 
 /// One record as the app holds it now, ready for the sync index.
 class SnapshotItem {
-  const SnapshotItem(this.json, this.zone, {this.createdAt, this.pristine = false});
+  const SnapshotItem(this.json, this.zone, {this.createdAt, this.pristine = false, this.placeholder = false});
 
   final Map<String, Object?> json;
   final ZoneRef zone;
@@ -16,6 +16,10 @@ class SnapshotItem {
   /// An untouched ready-made list: every device has the same one, so the
   /// migration dates it at `RecordIndex.pristineTime` and any edit wins.
   final bool pristine;
+
+  /// A placeholder list ([TaskList.recovered]): it never goes to iCloud and
+  /// is never taken for a change or a deletion, so the real record wins.
+  final bool placeholder;
 }
 
 /// Every synced record of [app] by [recordKey], or only those of [only].
@@ -27,7 +31,12 @@ Map<String, SnapshotItem> snapshotApp(AppController app, {Set<RecordType>? only}
   return {
     if (wants(RecordType.list))
       for (final l in app.lists)
-        recordKey(RecordType.list, l.id): SnapshotItem(l.toJson(), ZoneRef.forList(l.id), pristine: _isPristine(l)),
+        recordKey(RecordType.list, l.id): SnapshotItem(
+          l.toJson(),
+          ZoneRef.forList(l.id),
+          pristine: _isPristine(l),
+          placeholder: l.recovered,
+        ),
     if (wants(RecordType.task))
       for (final t in app.tasks)
         recordKey(RecordType.task, t.id): SnapshotItem(t.toJson(), ZoneRef.forList(t.listId), createdAt: t.createdAt),

@@ -199,6 +199,14 @@ class SyncController extends ChangeNotifier {
     // Slices whose local document could not be read are not taken for
     // deletions (Final fix F5).
     _outbox.skipUnreadable(app.unreadableSlices);
+    if (app.unreadableSlices.contains(Slice.lists)) {
+      // The lists the index knows come back as placeholders too (third
+      // final fix wave F1); their real records replace them.
+      app.recoverLists([
+        for (final key in index.keys)
+          if (splitRecordKey(key) case (type: RecordType.list, :final id) when !index[key]!.deleted) id,
+      ]);
+    }
     await inkReady(app);
     if (!_purged) _purged = await _outbox.purge(clock());
     _outbox.collect(all: true);

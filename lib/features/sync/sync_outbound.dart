@@ -124,10 +124,11 @@ class SyncOutbox {
   /// deletions, and has the index forget them once, so a later launch does
   /// not take them for deletions either. iCloud keeps them.
   ///
-  /// Unreadable lists are different: their document is never written over,
-  /// so every launch finds it unreadable again. Lists and tasks (whose
-  /// lists are not known here) are left out of the scans and the index
-  /// keeps them.
+  /// Unreadable lists are different: they were rebuilt at load (placeholders
+  /// that never go to iCloud) and the document written again, so the next
+  /// launch is a normal one. This session only receives list records: lists
+  /// are left out of the scans and the index keeps them. Tasks are scanned
+  /// as usual; none was moved (third final fix wave F1).
   void skipUnreadable(Set<Slice> slices) {
     final forget = {
       for (final s in slices)
@@ -135,7 +136,7 @@ class SyncOutbox {
     };
     excluded = {
       ...forget,
-      if (slices.contains(Slice.lists)) ...{RecordType.list, RecordType.task},
+      if (slices.contains(Slice.lists)) RecordType.list,
     };
     if (forget.isEmpty || _unreadableForgotten) return;
     _unreadableForgotten = true;
@@ -232,6 +233,8 @@ class SyncOutbox {
     final entry = index[key];
     if (k == null || entry == null) return null;
     final item = snap[key];
+    // A placeholder list never goes: iCloud's real record wins.
+    if (item != null && item.placeholder) return null;
     if (item == null) {
       if (!entry.deleted || (k.type == RecordType.list && entry.zone.isShared)) return null;
       return tombstoneRecord(k.type, k.id, entry);

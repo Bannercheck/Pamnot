@@ -516,6 +516,13 @@ class S {
   String get archiveDeleted => _('Arşiv silindi', 'The archive was deleted');
   String get archiveFailed => _('Arşiv okunamadı.', 'The archive could not be read.');
 
+  // Final fix: an unreadable lists document is backed up and the lists rebuilt
+  /// The name of a list rebuilt from the ids of its tasks (or the sync index).
+  String get recoveredListName => _('Kurtarılan liste', 'Recovered list');
+  String get listsRebuiltNotice => _(
+      'Liste dosyası okunamadı; yedeği alındı ve listeler yeniden kuruldu.',
+      'The lists file could not be read; a backup was kept and the lists were rebuilt.');
+
   // v3 K1: overdue final notice
   String overdueTitle(String task) => _('Zamanı geçti: $task', 'Overdue: $task');
   String get overdueBody => _('Kapat ya da başka bir zamana ertele.', 'Close it or move it to another time.');

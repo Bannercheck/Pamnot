@@ -108,7 +108,8 @@ void main() {
     expect(store.data['lists'], isNotNull);
   });
 
-  test('RF1: lists belgesi yok ama görevde bilinmeyen list var → ilk listeye çekilir', () async {
+  test('RF1 (third final fix wave F1): lists belgesi yok ama görevde bilinmeyen list var → yer tutucu liste kurulur, görev taşınmaz',
+      () async {
     final store = MemoryStore({
       'settings': settingsDoc,
       'tasks': tasksDoc([
@@ -118,13 +119,17 @@ void main() {
       ]),
     });
     final c = await boot(store);
-    expect(c.tasks.firstWhere((t) => t.id == 'a').listId, c.lists.first.id);
+    expect(c.tasks.firstWhere((t) => t.id == 'a').listId, 'gone');
+    expect(c.lists.singleWhere((l) => l.id == 'gone').recovered, isTrue);
+    // A task with no list at all goes to the first one.
     expect(c.tasks.firstWhere((t) => t.id == 'b').listId, c.lists.first.id);
     expect(c.tasks.firstWhere((t) => t.id == 'c').listId, 'work');
     await c.flush();
     // The fix-up is saved.
+    final lists = (jsonDecode(store.data['lists']!) as Map)['items'] as List;
+    expect(lists.map((j) => (j as Map)['id']), contains('gone'));
     final saved = (jsonDecode(store.data['tasks']!) as Map)['items'] as List;
-    expect(saved.map((j) => (j as Map)['list']), isNot(contains('gone')));
+    expect(saved.map((j) => (j as Map)['list']), isNot(contains('')));
   });
 
   test('RF1: lists boş dizi → hazır listeler; bozuk liste öğesi atlanır, diğerleri kalır', () async {

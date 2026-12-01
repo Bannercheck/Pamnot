@@ -153,6 +153,10 @@ class AppController extends ChangeNotifier {
   Set<Slice> get unreadableSlices => Set.unmodifiable(_unreadable);
   final Set<Slice> _unreadable = {};
 
+  /// The unreadable lists document could not be backed up: it is never
+  /// written over this session.
+  bool _keepListsDocument = false;
+
   final Map<Slice, int> _revs = {for (final s in Slice.values) s: 0};
 
   /// Snapshot of every slice's revision; [AppScope] compares these.
@@ -243,24 +247,25 @@ class AppController extends ChangeNotifier {
       for (final j in items(6))
         if (tryParse(j, TaskList.fromJson, 'lists') case final l? when l.id.isNotEmpty && seenListIds.add(l.id)) l,
     ];
-    // An unreadable lists document is never written over and moves no
-    // task: the tasks keep their lists for when it can be read again.
+    // An unreadable lists document is kept as a backup (below) and the
+    // lists are rebuilt: the ready-made ones and a placeholder for every
+    // list the tasks name, all placeholders that never go to iCloud, so
+    // the real list records win. Written at once, so the next launch is a
+    // normal one (Final fix).
     final listsUnreadable = unreadable.contains(6);
-    if (_lists.isEmpty) {
+    if (listsUnreadable) {
+      _lists = [for (final l in TaskList.defaults(tr: isTurkish)) l.copyWith(recovered: true)];
+    } else if (_lists.isEmpty) {
       // First start, an install from before lists existed, or a document
       // with nothing usable in it. Written once; afterwards the saved
       // document is the truth.
       _lists = TaskList.defaults(tr: isTurkish);
-      if (!listsUnreadable) repaired.add(Slice.lists);
+      repaired.add(Slice.lists);
     }
     _sortLists();
-    final listIds = {for (final l in _lists) l.id};
-    for (var i = 0; i < _tasks.length && !listsUnreadable; i++) {
-      if (!listIds.contains(_tasks[i].listId)) {
-        _tasks[i] = _tasks[i].copyWith(listId: _lists.first.id);
-        repaired.add(Slice.tasks);
-      }
-    }
+    // No task moves to another list by itself: a list it names that is
+    // not here comes back as a placeholder.
+    if (_repairTaskLists()) repaired.addAll({Slice.lists, Slice.tasks});
     if (raw[7] != null) {
       try {
         _motivationPicks = {
@@ -287,6 +292,17 @@ class AppController extends ChangeNotifier {
         await store.write('unreadable_${keys[i]}_${now().millisecondsSinceEpoch}', raw[i]!);
       } catch (e) {
         debugPrint('Unreadable document ${keys[i]} not kept: ${e.runtimeType}');
+        // Without its backup the lists document is never written over.
+        if (i == 6) _keepListsDocument = true;
+      }
+    }
+    if (listsUnreadable && !_keepListsDocument) {
+      try {
+        await store.write(Slice.lists.name, _encode(Slice.lists));
+      } catch (e) {
+        debugPrint('Rebuilt lists not written, will retry: ${e.runtimeType}');
+        _dirty.add(Slice.lists);
+        _scheduleSave();
       }
     }
     _loaded = true;
@@ -390,8 +406,8 @@ class AppController extends ChangeNotifier {
       }
       if (motivation) await store.write(_motivationKey, jsonEncode(_motivationPicks));
       for (final s in dirty) {
-        // Kept as it is on disk (see load).
-        if (s == Slice.lists && _unreadable.contains(Slice.lists)) continue;
+        // Kept as it is on disk when it could not be backed up (see load).
+        if (s == Slice.lists && _keepListsDocument) continue;
         await store.write(s.name, _encode(s));
       }
       for (final id in inkIds) {
@@ -741,13 +757,15 @@ class AppController extends ChangeNotifier {
   Quadrant defaultQuadrant({DateTime? due, bool hasTime = false}) =>
       hasTime && due != null && isSameDay(due, now()) ? Quadrant.doNow : Quadrant.plan;
 
-  /// Saves [t]. A task whose list no longer exists goes to the first list; a
-  /// new task's list becomes the one new tasks go to next.
+  /// Saves [t]. A task is never moved to another list by itself: a list it
+  /// names that is not here comes back as a placeholder (Final fix). A new
+  /// task's list becomes the one new tasks go to next.
   void upsertTask(TaskItem t) {
-    final listId = listById(t.listId).id;
-    if (listId != t.listId) t = t.copyWith(listId: listId);
+    if (t.listId.isEmpty) t = t.copyWith(listId: _lists.first.id);
+    final listId = t.listId;
     final i = _tasks.indexWhere((x) => x.id == t.id);
     final slices = {Slice.tasks};
+    if (_addPlaceholders([listId])) slices.add(Slice.lists);
     if (i >= 0) {
       _tasks[i] = t;
     } else {
@@ -842,15 +860,16 @@ class AppController extends ChangeNotifier {
   /// Puts back a deleted task (Undo). Unlike [upsertTask] it does not make
   /// the task's list the current one: the Matrix keeps showing its list.
   void restoreTask(TaskItem t) {
-    final listId = listById(t.listId).id;
-    if (listId != t.listId) t = t.copyWith(listId: listId);
+    if (t.listId.isEmpty) t = t.copyWith(listId: _lists.first.id);
+    final slices = {Slice.tasks};
+    if (_addPlaceholders([t.listId])) slices.add(Slice.lists);
     final i = _tasks.indexWhere((x) => x.id == t.id);
     if (i >= 0) {
       _tasks[i] = t;
     } else {
       _tasks.add(t);
     }
-    _changed({Slice.tasks});
+    _changed(slices);
   }
 
   List<TaskItem> tasksDueOn(DateTime day) =>
@@ -924,6 +943,42 @@ class AppController extends ChangeNotifier {
 
   void _sortLists() => mergeSort(_lists, compare: (a, b) => a.order.compareTo(b.order));
 
+  /// Adds a placeholder list ([TaskList.recovered]) after the others for
+  /// every id of [ids] with no list here; blank ids are skipped. A shared
+  /// list's `shared:` id is kept as it is. Returns whether any was added.
+  bool _addPlaceholders(Iterable<String> ids) {
+    final here = {for (final l in _lists) l.id};
+    var next = _lists.fold(0, (n, l) => l.order >= n ? l.order + 1 : n);
+    var added = false;
+    for (final id in ids) {
+      if (id.isEmpty || !here.add(id)) continue;
+      _lists.add(TaskList(id: id, name: strings.recoveredListName, order: next++, recovered: true));
+      added = true;
+    }
+    if (added) _sortLists();
+    return added;
+  }
+
+  /// Gives every task a list without moving any: a blank list id goes to
+  /// the first list, any other unknown one comes back as a placeholder.
+  /// Returns whether anything changed.
+  bool _repairTaskLists() {
+    var changed = false;
+    for (var i = 0; i < _tasks.length; i++) {
+      if (_tasks[i].listId.isNotEmpty) continue;
+      _tasks[i] = _tasks[i].copyWith(listId: _lists.first.id);
+      changed = true;
+    }
+    return _addPlaceholders([for (final t in _tasks) t.listId]) || changed;
+  }
+
+  /// Adds a placeholder for each list id of [ids] that is not here: the
+  /// lists iCloud's index knows after the lists document could not be read
+  /// (Final fix). Their real records replace them when they arrive.
+  void recoverLists(Iterable<String> ids) {
+    if (_addPlaceholders(ids)) _changed({Slice.lists});
+  }
+
   /// Adds a list after the others. Throws [ArgumentError] for a blank name.
   TaskList addList(String name, {int? colorIndex, String icon = 'list'}) {
     final trimmed = name.trim();
@@ -984,8 +1039,9 @@ class AppController extends ChangeNotifier {
 
   /// Applies changes from another device in one step: removals first, then
   /// upserts, then the same repairs [load] makes (no lists brings back the
-  /// defaults; a task whose list is unknown goes to the first list). The
-  /// list new tasks go to is left as it is. Listeners hear one change.
+  /// defaults; a task is never moved to another list: a list it names that
+  /// is not here comes back as a placeholder). The list new tasks go to is
+  /// left as it is. Listeners hear one change.
   void applyRemote(RemoteBatch b) {
     if (b.isEmpty) return;
     final slices = <Slice>{};
@@ -1064,14 +1120,8 @@ class AppController extends ChangeNotifier {
       slices.add(Slice.lists);
     }
     if (slices.contains(Slice.lists)) _sortLists();
-    if (slices.contains(Slice.lists) || slices.contains(Slice.tasks)) {
-      final listIds = {for (final l in _lists) l.id};
-      for (var i = 0; i < _tasks.length; i++) {
-        if (!listIds.contains(_tasks[i].listId)) {
-          _tasks[i] = _tasks[i].copyWith(listId: _lists.first.id);
-          slices.add(Slice.tasks);
-        }
-      }
+    if ((slices.contains(Slice.lists) || slices.contains(Slice.tasks)) && _repairTaskLists()) {
+      slices.addAll({Slice.lists, Slice.tasks});
     }
     _changed(slices);
   }

@@ -63,6 +63,7 @@ Future<void> clearLocalData(AppController app, MeetingsController meetings) asyn
 void restartIndex(RecordIndex index, Map<String, SnapshotItem> snapshot, DateTime now) {
   index.forget(index.keys.toList());
   for (final MapEntry(:key, value: item) in snapshot.entries) {
+    if (item.placeholder) continue;
     index.adopt(key, item, updatedAt: item.pristine ? RecordIndex.pristineTime : (item.createdAt ?? now.toUtc()));
   }
   index.markAllDirty();

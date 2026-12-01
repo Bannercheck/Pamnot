@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/dates.dart';
 import '../../features/features.dart';
+import '../../features/sync/lists_rebuilt_notice.dart';
 import '../../features/sync/sync_settings_page.dart';
 import '../../l10n/strings.dart';
 import '../../models/settings.dart';
@@ -130,7 +131,7 @@ class SettingsPage extends StatelessWidget {
                     onChanged: (v) => set(st.copyWith(mondayFirst: v)),
                   ),
                 ]),
-                group(s.iCloud, [_SyncTile(app: app)]),
+                group(s.iCloud, [_SyncTile(app: app), if (listsRebuilt(app)) const ListsRebuiltNotice()]),
                 if (app.speech.isSupported) VoiceSettingsGroup(app: app),
                 if (app.calendar.isSupported) CalendarSettingsGroup(app: app),
                 group(s.notifications, [_NotificationTiles(app: app)]),
