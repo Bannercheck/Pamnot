@@ -12,10 +12,12 @@ import 'sync_inbound.dart';
 import 'sync_outbound.dart';
 import 'sync_saved_state.dart';
 import 'sync_status.dart';
+import 'zone_ref.dart';
 
 export 'sync_status.dart';
 
 part 'sync_controller_account.dart';
+part 'sync_controller_fetch.dart';
 
 /// Keeps the app's records and iCloud in step through [bridge]: sends local
 /// changes, applies incoming ones, and handles account changes.
@@ -170,6 +172,7 @@ class SyncController extends ChangeNotifier {
         ..parked.clear()
         ..left.clear()
         ..seenLeft.clear()
+        ..catchingUp.clear()
         ..caughtUp = false
         ..me = '';
       _prompt = false;
@@ -225,13 +228,7 @@ class SyncController extends ChangeNotifier {
   Future<void> _receive() async {
     for (var i = 0; i < _maxBatches && _running && !_disposed; i++) {
       final batch = await bridge.take();
-      if (batch.token.isEmpty) {
-        if (!_saved.caughtUp) {
-          _saved.caughtUp = true;
-          await _saved.save();
-        }
-        return;
-      }
+      if (batch.token.isEmpty) return _settle();
       if (!await _handle(batch)) return;
     }
   }
@@ -258,6 +255,7 @@ class SyncController extends ChangeNotifier {
       _quota = false;
     }
     final result = await _inbox.apply(b, collectLocal: _outbox.collect);
+    _saved.catchingUp.addAll(result.newSharedZones);
     if (result.removedPrivate.isNotEmpty) {
       await _offAfterCloudRemoved(b.token, result.removedPrivate.length);
       return false;
@@ -278,7 +276,7 @@ class SyncController extends ChangeNotifier {
     await bridge.ack(b.token);
     if (result.removedShared.isNotEmpty) onZonesRemoved?.call(result.removedShared);
     final before = result.tasksBefore;
-    if (before != null && _saved.caughtUp) onTasksApplied?.call(before, List.of(app.tasks));
+    if (before != null && _saved.caughtUp) onTasksApplied?.call(_settled(before), _settled(List.of(app.tasks)));
     if (b.account == 'signedOut') {
       _stop(SyncState.noAccount);
       return false;
@@ -339,7 +337,8 @@ class SyncController extends ChangeNotifier {
     if (!_running) return;
     unawaited(_guarded(() async {
       if (!_running) return;
-      if (signal == 'inbox') await _receive();
+      // The end of a fetch comes as 'status': it can settle the first download.
+      if (signal == 'inbox' || !_saved.caughtUp || _saved.catchingUp.isNotEmpty) await _receive();
       await _refresh();
     }));
   }

@@ -143,7 +143,10 @@ final class PamnotSyncPlugin: NSObject, FlutterPlugin {
   }
 
   private static func dictionary(_ status: PamnotSyncEngine.Status) -> [String: Any] {
-    var map: [String: Any] = ["account": status.account, "me": status.me, "pending": status.pending]
+    var map: [String: Any] = [
+      "account": status.account, "me": status.me, "pending": status.pending,
+      "initialFetchDone": status.initialFetchDone, "fetching": status.fetching,
+    ]
     if let lastSync = status.lastSync { map["lastSync"] = NSNumber(value: lastSync) }
     if let error = status.error { map["error"] = error }
     return map

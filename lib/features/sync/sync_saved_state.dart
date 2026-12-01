@@ -31,6 +31,11 @@ class SyncSavedState {
   /// Changes that arrive before that are the existing data, not news.
   bool caughtUp = false;
 
+  /// Shared zones (by [ZoneRef.toString]) whose first download is still
+  /// coming (a share accepted since the last full fetch): what arrives in
+  /// them is the existing list, not news.
+  final Set<String> catchingUp = {};
+
   /// The private zones of this account were deleted in iCloud from another
   /// device: sync was turned off here and Settings says so until it is
   /// turned back on.
@@ -66,6 +71,7 @@ class SyncSavedState {
       resendAll = j['resendAll'] == true;
       cloudRemoved = j['cloudRemoved'] == true;
       caughtUp = j['caughtUp'] == true;
+      if (j['catchingUp'] case final List<Object?> zones) catchingUp.addAll(zones.whereType<String>());
       _readZoneTimes(j['left'], left);
       _readZoneTimes(j['seenLeft'], seenLeft);
       if (j['parked'] case final List<Object?> wires) {
@@ -106,6 +112,7 @@ class SyncSavedState {
       'resendAll': resendAll,
       if (cloudRemoved) 'cloudRemoved': true,
       if (caughtUp) 'caughtUp': true,
+      if (catchingUp.isNotEmpty) 'catchingUp': catchingUp.toList(),
       if (left.isNotEmpty) 'left': left,
       if (seenLeft.isNotEmpty) 'seenLeft': seenLeft,
       if (parked.isNotEmpty) 'parked': parked,

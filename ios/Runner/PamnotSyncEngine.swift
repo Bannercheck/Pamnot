@@ -25,6 +25,10 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
     let pending: Int
     let lastSync: Int64?
     let error: String?
+    /// Every running engine finished a fetch since it started.
+    let initialFetchDone: Bool
+    /// An engine is fetching now.
+    let fetching: Bool
   }
 
   let store = PamnotSyncStore()
@@ -49,6 +53,9 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
   var me = ""
   var lastSync: Int64?
   var lastError: String?
+  /// The engines that finished a fetch since they started, and those fetching now (by identity).
+  var fetchedEngines: Set<ObjectIdentifier> = []
+  var fetchingEngines: Set<ObjectIdentifier> = []
   private var signal: (@Sendable (String) -> Void)?
   private var lastOperation: Task<Void, Never>?
   /// Batches the inbox could not take (a full disk), oldest first, each with what may happen only
@@ -73,11 +80,16 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
   }
 
   func status() -> Status {
-    Status(
+    let running = [engine, sharedEngine].compactMap { $0 }
+    // A batch still waiting to be stored is not in the inbox yet.
+    let fetchedAll = !running.isEmpty && undelivered.isEmpty
+      && running.allSatisfy { fetchedEngines.contains(ObjectIdentifier($0)) }
+    return Status(
       account: account, me: me,
       pending: (engine?.state.pendingRecordZoneChanges.count ?? 0)
         + (sharedEngine?.state.pendingRecordZoneChanges.count ?? 0),
-      lastSync: lastSync, error: lastError)
+      lastSync: lastSync, error: lastError,
+      initialFetchDone: fetchedAll, fetching: !fetchingEngines.isEmpty)
   }
 
   /// Queues [wires] to save; a private zone not yet known to exist is created first. Records of
@@ -261,6 +273,8 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
         try await sharedEngine.sendChanges()
       }
     } catch {
+      // A fetch cut short ends no `didFetchChanges`: it is not running any more.
+      fetchingEngines.removeAll()
       note(error)
       throw Failure.failed
     }
@@ -301,6 +315,8 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
 
   private func releaseEngine() async {
     let running = [engine, sharedEngine].compactMap { $0 }
+    fetchedEngines.removeAll()
+    fetchingEngines.removeAll()
     guard !running.isEmpty else { return }
     engine = nil
     sharedEngine = nil

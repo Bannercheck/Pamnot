@@ -9,7 +9,15 @@ enum CloudAccount { available, noAccount, restricted, unknown }
 
 /// What the native sync engine reports about itself.
 class BridgeStatus {
-  const BridgeStatus({this.account = CloudAccount.unknown, this.me = '', this.pending = 0, this.lastSync, this.error});
+  const BridgeStatus({
+    this.account = CloudAccount.unknown,
+    this.me = '',
+    this.pending = 0,
+    this.lastSync,
+    this.error,
+    this.initialFetchDone = false,
+    this.fetching = false,
+  });
 
   final CloudAccount account;
 
@@ -25,9 +33,17 @@ class BridgeStatus {
   /// The last error, one of [errors]; null when there is none.
   final String? error;
 
+  /// Since the engine started, it finished fetching at least once: every
+  /// change iCloud had then is in the inbox.
+  final bool initialFetchDone;
+
+  /// The engine is fetching right now: more batches may still come.
+  final bool fetching;
+
   static const errors = {'quota', 'network', 'failed'};
 
-  /// Reads the channel answer `{account, me, pending, lastSync?, error?}`.
+  /// Reads the channel answer `{account, me, pending, lastSync?, error?,
+  /// initialFetchDone?, fetching?}`.
   /// A missing or wrong field takes its default; an unknown error is
   /// 'failed'; anything that is not a map is an unknown account that failed.
   factory BridgeStatus.fromWire(Object? raw) {
@@ -43,6 +59,8 @@ class BridgeStatus {
       pending: pending is int && pending > 0 ? pending : 0,
       lastSync: last is int && last > 0 ? DateTime.fromMillisecondsSinceEpoch(last, isUtc: true) : null,
       error: error == null ? null : (errors.contains(error) ? error as String : 'failed'),
+      initialFetchDone: raw['initialFetchDone'] == true,
+      fetching: raw['fetching'] == true,
     );
   }
 

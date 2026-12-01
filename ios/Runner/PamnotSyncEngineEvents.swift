@@ -31,7 +31,15 @@ extension PamnotSyncEngine {
       if let failure = sent.failedZoneSaves.first { note(failure.error) }
     case .sentRecordZoneChanges(let sent):
       handleSent(sent, syncEngine: syncEngine)
-    case .didFetchChanges, .didSendChanges:
+    case .willFetchChanges:
+      fetchingEngines.insert(ObjectIdentifier(syncEngine))
+    case .didFetchChanges:
+      // Every batch of this fetch is in the inbox (or waits in `undelivered`) by now.
+      fetchingEngines.remove(ObjectIdentifier(syncEngine))
+      fetchedEngines.insert(ObjectIdentifier(syncEngine))
+      lastSync = SyncRecordCodec.milliseconds(Date())
+      emit("status")
+    case .didSendChanges:
       lastSync = SyncRecordCodec.milliseconds(Date())
       emit("status")
     default:

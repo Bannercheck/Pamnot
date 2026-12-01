@@ -7,6 +7,7 @@ import '../../state/app_controller.dart';
 import '../meetings/meetings_controller.dart';
 import 'record_codec.dart';
 import 'record_index.dart';
+import 'seen_moves.dart';
 import 'snapshot.dart';
 import 'sync_bridge.dart';
 import 'sync_files.dart';
@@ -282,10 +283,7 @@ class SyncOutbox {
       if (saved.left[key]?.isEmpty ?? false) saved.left.remove(key);
     }
     // Moves seen from other devices are only remembered for as long.
-    saved.seenLeft.removeWhere((_, zones) {
-      zones.removeWhere((_, at) => at < cutoff.millisecondsSinceEpoch);
-      return zones.isEmpty;
-    });
+    saved.forgetMovesBefore(cutoff);
     index.purge();
     await saveIndex(index);
     await saved.save();

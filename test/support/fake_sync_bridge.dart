@@ -8,7 +8,7 @@ import 'package:pamnot/features/sync/zone_ref.dart';
 class FakeSyncBridge implements SyncBridge {
   FakeSyncBridge({
     this.isSupported = true,
-    this.statusValue = const BridgeStatus(account: CloudAccount.available, me: '_me'),
+    this.statusValue = const BridgeStatus(account: CloudAccount.available, me: '_me', initialFetchDone: true),
   });
 
   @override

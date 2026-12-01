@@ -109,6 +109,12 @@ REQUIRED = {
         # The groups `erase` walks mix an engine and an optional one: the type is spelled out
         # instead of being left to inference.
         "let groups: [(CKSyncEngine?, [SyncRef])] =",
+        # The status says when a full fetch finished since the engines started and whether one
+        # is running: an empty inbox right after `start` is not the end of the first download.
+        "let initialFetchDone: Bool",
+        "let fetching: Bool",
+        "var fetchedEngines: Set<ObjectIdentifier> = []",
+        "var fetchingEngines: Set<ObjectIdentifier> = []",
     ],
     # The engine's events (split out to keep each file under 400 lines).
     "PamnotSyncEngineEvents.swift": [
@@ -120,6 +126,10 @@ REQUIRED = {
         "accountChange",
         # A fetched record with a local version waiting to be sent goes to Dart as a conflict.
         "store.outboxHolds(",
+        # Fetch start and end feed the status's initialFetchDone and fetching.
+        "case .willFetchChanges:",
+        "fetchingEngines.insert(ObjectIdentifier(syncEngine))",
+        "fetchedEngines.insert(ObjectIdentifier(syncEngine))",
     ],
     # The sync files stay on this device, out of backups, readable after the first unlock.
     "PamnotSyncStore.swift": [
@@ -147,6 +157,8 @@ REQUIRED = {
         "registrar.addApplicationDelegate(",
         "didReceiveRemoteNotification",
         "PamnotSyncBackground.handleRemoteNotification(",
+        '"initialFetchDone": status.initialFetchDone',
+        '"fetching": status.fetching',
     ],
     # Silent pushes and the app refresh task (design §5): no Dart needed, no permission asked.
     "PamnotSyncBackground.swift": [
@@ -202,7 +214,8 @@ REQUIRED = {
 REQUIRED_IN_FUNCTION = {
     "PamnotSyncEngine.swift": {
         # A successful sync or account check clears an old error.
-        "fetchAndSend": ["lastError = nil"],
+        "fetchAndSend": ["lastError = nil", "fetchingEngines.removeAll()"],
+        "releaseEngine": ["fetchedEngines.removeAll()", "fetchingEngines.removeAll()"],
         "refreshAccount": ["lastError ="],
     },
     "PamnotSyncEngineEvents.swift": {

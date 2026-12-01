@@ -9,10 +9,12 @@ import '../../models/task_list.dart';
 import '../../state/app_controller.dart';
 import '../meetings/meetings_controller.dart';
 import 'conflict_log.dart';
+import 'inbound_result.dart';
 import 'merge.dart';
 import 'record_codec.dart';
 import 'record_index.dart';
 import 'remote_batch.dart';
+import 'seen_moves.dart';
 import 'snapshot.dart';
 import 'sync_bridge.dart';
 import 'sync_files.dart';
@@ -20,6 +22,8 @@ import 'sync_outbound.dart';
 import 'sync_record.dart';
 import 'sync_saved_state.dart';
 import 'zone_ref.dart';
+
+export 'inbound_result.dart';
 
 /// Above this many payload characters a batch is decoded off the UI isolate.
 const isolatePayloadChars = 50000;
@@ -43,34 +47,6 @@ Future<Decoded> decodeIncoming(List<Map<String, Object?>> wires, DateTime now) a
     needsIsolate(wires) ? compute(_decode, (wires, now)) : decodeBatch(wires, now);
 
 Decoded _decode((List<Map<String, Object?>>, DateTime) args) => decodeBatch(args.$1, args.$2);
-
-/// What applying one batch left for the caller.
-class InboundResult {
-  const InboundResult({
-    this.repush = const {},
-    this.removedShared = const [],
-    this.removedPrivate = const [],
-    this.retombstone = const {},
-    this.tasksBefore,
-  });
-
-  /// Records whose merged or local version iCloud has to get.
-  final Set<String> repush;
-
-  /// Shared zones that disappeared, by [ZoneRef.toString].
-  final List<String> removedShared;
-
-  /// This account's own zones that disappeared (deleted from another
-  /// device), by [ZoneRef.toString]. Nothing was removed here.
-  final List<String> removedPrivate;
-
-  /// Records that came back into a zone this device moved them out of,
-  /// with that zone: a tombstone has to go there again.
-  final Map<String, ZoneRef> retombstone;
-
-  /// The tasks before the batch, when it changed tasks or lists.
-  final List<TaskItem>? tasksBefore;
-}
 
 /// Applies a batch from iCloud: validates it, merges it with what changed
 /// here and is not yet sent, and applies the result in one step.
@@ -116,6 +92,7 @@ class SyncInbox {
       for (final r in decoded.records) r.type,
       if (zones.isNotEmpty) ...{RecordType.list, RecordType.task},
     };
+    final newShared = _newSharedZones(decoded.records);
     final snap = snapshotAll(app, meetings, types);
     final apply = <String, SyncRecord>{};
     final repush = <String>{};
@@ -132,22 +109,15 @@ class SyncInbox {
           if (r.type == RecordType.list && r.deleted) ?r.zone.localListId,
         for (final z in zones) ?z.localListId,
       });
-    // Where each record lives after this batch: a record moved to another
-    // zone comes as a live record there and a tombstone in the zone it
-    // left, in either order. The tombstone never deletes it (Final fix F1).
-    final liveZone = <String, SyncRecord>{};
-    for (final r in decoded.records) {
-      if (r.deleted) continue;
-      final key = recordKey(r.type, r.id);
-      if (liveZone[key] case final seen? when seen.updatedAt.isAfter(r.updatedAt)) continue;
-      liveZone[key] = r;
-    }
+    // A record moved to another zone: its tombstone in the zone it left
+    // never deletes it (Final fix F1).
+    final liveZone = latestLive(decoded.records);
     for (final r in decoded.records) {
       final key = recordKey(r.type, r.id);
       final live = r.deleted ? liveZone[key] : null;
       if (live != null && live.zone != r.zone) {
         debugPrint('Sync tombstone of a moved record ignored: $key');
-        _sawLeave(key, r);
+        saved.sawLeave(key, r);
         continue;
       }
       if (r.type == RecordType.task && !r.deleted && !zones.contains(r.zone) && !lists.contains(r.zone.localListId)) {
@@ -164,7 +134,7 @@ class SyncInbox {
         // copy) and the tombstone goes there again.
         if (r.deleted) {
           debugPrint('Sync tombstone from a left zone ignored: $key');
-          _sawLeave(key, r);
+          saved.sawLeave(key, r);
           continue;
         }
         if (saved.left[key]?.containsKey(r.zone.toString()) ?? false) {
@@ -183,7 +153,7 @@ class SyncInbox {
         }
         // Another device of this account moved it out of that zone; an
         // edit there from before the move is not a move back.
-        if (_movedAt(key, r.zone) case final at? when !r.updatedAt.isAfter(at)) {
+        if (saved.movedAt(key, r.zone) case final at? when !r.updatedAt.isAfter(at)) {
           debugPrint('Sync record refused: $key was edited before its move');
           copies.add(ConflictCopy(
             key: key,
@@ -197,7 +167,7 @@ class SyncInbox {
           continue;
         }
       }
-      if (r.deleted && entry != null && !entry.deleted && entry.zone == r.zone && _movedAt(key, r.zone) != null) {
+      if (r.deleted && entry != null && !entry.deleted && entry.zone == r.zone && saved.movedAt(key, r.zone) != null) {
         // It came back into a zone it had been moved out of and is deleted
         // there now: the version here is kept as a conflict copy.
         if (snap[key] case final item?) {
@@ -279,21 +249,22 @@ class SyncInbox {
       removedPrivate: gone.private,
       retombstone: retombstone,
       tasksBefore: before,
+      newSharedZones: newShared,
     );
   }
 
-  /// Notes that [tombstone]'s record left its zone for another one.
-  void _sawLeave(String key, SyncRecord tombstone) {
-    final zones = saved.seenLeft[key] ??= {};
-    final at = tombstone.updatedAt.millisecondsSinceEpoch;
-    final name = tombstone.zone.toString();
-    if ((zones[name] ?? 0) < at) zones[name] = at;
-  }
-
-  /// When another device moved [key] out of [zone]; null when none did.
-  DateTime? _movedAt(String key, ZoneRef zone) {
-    final at = saved.seenLeft[key]?[zone.toString()];
-    return at == null ? null : DateTime.fromMillisecondsSinceEpoch(at, isUtc: true);
+  /// The shared zones of [records] nothing in the index lives in yet.
+  Set<String> _newSharedZones(List<SyncRecord> records) {
+    final shared = {
+      for (final r in records)
+        if (r.zone.isShared) r.zone,
+    };
+    if (shared.isEmpty) return const {};
+    for (final key in index.keys) {
+      shared.remove(index[key]!.zone);
+      if (shared.isEmpty) return const {};
+    }
+    return {for (final z in shared) z.toString()};
   }
 
   /// This device's unsent version of a record, as iCloud would get it.
