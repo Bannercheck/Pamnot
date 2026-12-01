@@ -562,4 +562,43 @@ class S {
   String get meetingNoSpeech => _('Konuşma algılanmadı.', 'No speech was heard.');
   String get meetingOnDevice =>
       _('Ses kaydedilmez; yalnız metin bu cihazda saklanır.', 'No audio is saved; only the text is kept on this device.');
+
+  // v3 K4: iCloud sync
+  String get iCloud => 'iCloud';
+  String get syncTitle => _('iCloud eşitleme', 'iCloud sync');
+  String get syncOn => _('Açık', 'On');
+  String get syncOff => _('Kapalı', 'Off');
+  String get syncNoAccount => _("iCloud'a giriş yapılmadı", 'Not signed in to iCloud');
+  String get syncStorageFull => _('iCloud depolaması dolu', 'iCloud storage is full');
+  String get syncRestricted => _('iCloud bu cihazda kısıtlı', 'iCloud is restricted on this device');
+  String get syncError => _('Eşitlenemedi; yeniden denenecek.', 'Could not sync; it will try again.');
+  String get syncSyncing => _('Eşitleniyor…', 'Syncing…');
+  String syncLast(String when) => _('Son eşitleme $when', 'Last synced $when');
+  String syncPending(int n) => _('$n değişiklik bekliyor', '$n changes waiting');
+  String get syncNow => _('Şimdi eşitle', 'Sync now');
+  String get syncEnable => _('iCloud ile eşitle', 'Sync with iCloud');
+  String get syncEnableHint => _(
+      'Listeler, görevler, notlar, anımsatıcılar, alışkanlıklar ve toplantı notları cihazların arasında eşitlenir. Ayarlar bu cihazda kalır.',
+      'Lists, tasks, notes, reminders, habits and meeting notes sync between your devices. Settings stay on this device.');
+  String get syncTurnOffInfo => _("Eşitleme kapanınca bu cihazdaki ve iCloud'daki veriler olduğu gibi kalır.",
+      'When sync is off, the data on this device and in iCloud stays as it is.');
+  String get syncDeleteCloud => _("iCloud'daki Pamnot verilerini sil", 'Delete Pamnot data in iCloud');
+  String get syncDeleteCloudConfirm => _(
+      "iCloud'daki bütün Pamnot verileri silinir ve bu işlem geri alınamaz. Bu cihazdaki veriler kalır; eşitleme kapanır. Diğer cihazlarındaki kopyalar o cihazlarda kalır.",
+      'All Pamnot data in iCloud will be deleted and this cannot be undone. The data on this device stays and sync turns off. Copies on your other devices stay on those devices.');
+  String get syncDeleteCloudDone => _("iCloud'daki veriler silindi", 'Data in iCloud was deleted');
+  String get syncAccountChangedTitle => _('iCloud hesabı değişti', 'iCloud account changed');
+  String get syncAccountChangedBody => _(
+      'Bu cihazdaki veriler yeni hesaba yüklensin mi? Hayır dersen bu veriler cihazda arşive alınır ve yeni hesabın verileri iner.',
+      "Upload the data on this device to the new account? If you say No, this data is archived on the device and the new account's data is downloaded.");
+  String get yes => _('Evet', 'Yes');
+  String get no => _('Hayır', 'No');
+  String get syncArchived => _('Önceki veriler bu cihazda arşive alındı', 'The previous data was archived on this device');
+  String get conflictsTitle => _('Çakışma kopyaları', 'Conflict copies');
+  String get conflictsHint => _('İki cihazda aynı anda değişen kayıtların kaybeden sürümleri (son 50).',
+      'The losing versions of records changed on two devices at once (last 50).');
+  String get conflictsEmpty => _('Çakışma yok.', 'No conflicts.');
+  String get conflictCopy => _('Metni kopyala', 'Copy text');
+  String get syncUnsupported =>
+      _("iCloud eşitleme yalnız iPhone ve iPad'de çalışır.", 'iCloud sync works on iPhone and iPad only.');
 }

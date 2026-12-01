@@ -31,6 +31,7 @@ class AppSettings {
     this.calendarView = CalendarViewMode.day,
     this.calendarShowPamnot = true,
     String meetingLocale = '',
+    this.iCloudSync = true,
   })  : meetingLocale = meetingLocale == 'tr-TR' || meetingLocale == 'en-US' ? meetingLocale : '',
         motivationMinutes = motivationMinutes < 0 ? 0 : (motivationMinutes > 1439 ? 1439 : motivationMinutes);
 
@@ -106,6 +107,10 @@ class AppSettings {
   /// '' follows the app's language.
   final String meetingLocale;
 
+  /// Lists, tasks, notes, reminders, habits and meetings sync through iCloud
+  /// (iOS only). Settings themselves never sync.
+  final bool iCloudSync;
+
   AppSettings copyWith({
     AppLanguage? language,
     ThemeMode? themeMode,
@@ -130,6 +135,7 @@ class AppSettings {
     CalendarViewMode? calendarView,
     bool? calendarShowPamnot,
     String? meetingLocale,
+    bool? iCloudSync,
   }) =>
       AppSettings(
         language: language ?? this.language,
@@ -155,6 +161,7 @@ class AppSettings {
         calendarView: calendarView ?? this.calendarView,
         calendarShowPamnot: calendarShowPamnot ?? this.calendarShowPamnot,
         meetingLocale: meetingLocale ?? this.meetingLocale,
+        iCloudSync: iCloudSync ?? this.iCloudSync,
       );
 
   Map<String, Object?> toJson() => {
@@ -181,6 +188,7 @@ class AppSettings {
         'calendarView': calendarView.name,
         'calendarShowPamnot': calendarShowPamnot,
         'meetingLocale': meetingLocale,
+        'iCloudSync': iCloudSync,
       };
 
   factory AppSettings.fromJson(Map<String, Object?> j) => AppSettings(
@@ -219,5 +227,6 @@ class AppSettings {
             orElse: () => CalendarViewMode.day),
         calendarShowPamnot: j['calendarShowPamnot'] != false,
         meetingLocale: switch (j['meetingLocale']) { final String l => l, _ => '' },
+        iCloudSync: j['iCloudSync'] != false,
       );
 }

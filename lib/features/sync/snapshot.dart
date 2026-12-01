@@ -1,4 +1,5 @@
 import '../../models/task_list.dart';
+import '../meetings/meeting.dart';
 import '../../state/app_controller.dart';
 import 'zone_ref.dart';
 
@@ -41,6 +42,15 @@ Map<String, SnapshotItem> snapshotApp(AppController app, {Set<RecordType>? only}
         recordKey(RecordType.habit, h.id): SnapshotItem(h.toJson(), ZoneRef.personal, createdAt: h.createdAt),
   };
 }
+
+/// The meetings to sync by [recordKey], all in [ZoneRef.personal]. A meeting
+/// still being listened to stays out until it is finished. A meeting offers
+/// its `updatedAt` as [SnapshotItem.createdAt].
+Map<String, SnapshotItem> snapshotMeetings(Iterable<Meeting> meetings) => {
+  for (final m in meetings)
+    if (!m.open)
+      recordKey(RecordType.meeting, m.id): SnapshotItem(m.toJson(), ZoneRef.personal, createdAt: m.updatedAt),
+};
 
 final _defaultsTr = {for (final l in TaskList.defaults(tr: true)) l.id: l};
 final _defaultsEn = {for (final l in TaskList.defaults(tr: false)) l.id: l};
