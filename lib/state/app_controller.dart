@@ -153,8 +153,8 @@ class AppController extends ChangeNotifier {
   Set<Slice> get unreadableSlices => Set.unmodifiable(_unreadable);
   final Set<Slice> _unreadable = {};
 
-  /// The unreadable lists document could not be backed up: it is never
-  /// written over this session.
+  /// The unreadable lists document is not backed up (yet): it is not
+  /// written over until it is, and never this session when that failed.
   bool _keepListsDocument = false;
 
   final Map<Slice, int> _revs = {for (final s in Slice.values) s: 0};
@@ -253,6 +253,9 @@ class AppController extends ChangeNotifier {
     // the real list records win. Written at once, so the next launch is a
     // normal one (Final fix).
     final listsUnreadable = unreadable.contains(6);
+    // Not written over until its backup is on disk (fourth final fix wave
+    // F3): a save that runs meanwhile leaves it alone.
+    _keepListsDocument = listsUnreadable;
     if (listsUnreadable) {
       _lists = [for (final l in TaskList.defaults(tr: isTurkish)) l.copyWith(recovered: true)];
     } else if (_lists.isEmpty) {
@@ -290,10 +293,10 @@ class AppController extends ChangeNotifier {
       // Kept before anything is written over it.
       try {
         await store.write('unreadable_${keys[i]}_${now().millisecondsSinceEpoch}', raw[i]!);
+        if (i == 6) _keepListsDocument = false;
       } catch (e) {
-        debugPrint('Unreadable document ${keys[i]} not kept: ${e.runtimeType}');
         // Without its backup the lists document is never written over.
-        if (i == 6) _keepListsDocument = true;
+        debugPrint('Unreadable document ${keys[i]} not kept: ${e.runtimeType}');
       }
     }
     if (listsUnreadable && !_keepListsDocument) {
