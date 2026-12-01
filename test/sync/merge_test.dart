@@ -101,7 +101,8 @@ void main() {
     expect(t.reopenedAt, at(10, 5));
     // A wrote last, but the result also carries B's reopenedAt.
     expect(r.winner, MergeWinner.merged);
-    expect(r.loser, same(b));
+    // B's reopen is kept and was followed by a later completion: nothing of B is lost.
+    expect(r.loser, isNull);
   });
 
   test("RF3: A sildi (10:00), B düzenledi (10:05) → kayıt yaşar; A sildi (10:05), B düzenledi (10:00) → silinir, B'nin sürümü loser", () {
@@ -175,6 +176,45 @@ void main() {
     expect(subs.firstWhere((s) => s.id == 's1').done, isTrue);
     expect(subs.firstWhere((s) => s.id == 's2').done, isFalse);
     expect(r.record.updatedAt, at(10, 5).add(const Duration(milliseconds: 1)));
+    // Every local subtask (and its completion) survives; order is not content.
+    expect(r.loser, isNull);
+  });
+
+  test('yerel yalnız tamamladı, uzak yalnız alt görev ekledi → birleşimde yerelden kayıp yok, loser yok', () {
+    final local = task(base().copyWith(done: true, completedAt: () => at(10, 0), completedBy: () => 'ayse'), at(10, 0));
+    final remote = task(
+      base(
+        subtasks: const [SubTask(id: 'r1', title: 'Uzak')],
+      ),
+      at(10, 5),
+    );
+    final r = mergeRecords(local, remote);
+    expect(r.winner, MergeWinner.merged);
+    final t = payloadTask(r);
+    expect(t.done, isTrue);
+    expect(t.subtasks.map((s) => s.id), ['r1']);
+    expect(r.loser, isNull);
+
+    // A second device holding the same local version receives the merged record.
+    final r2 = mergeRecords(local, r.record);
+    expect(r2.winner, MergeWinner.remote);
+    expect(r2.loser, isNull);
+  });
+
+  test('yerel alt görevin başlığı ya da tamamı sonuçta yoksa loser yereldir', () {
+    final local = task(
+      base(
+        subtasks: const [SubTask(id: 's1', title: 'Yerel başlık', done: true)],
+      ),
+      at(10, 0),
+    );
+    final renamed = task(
+      base(
+        subtasks: const [SubTask(id: 's1', title: 'Uzak başlık')],
+      ),
+      at(10, 5),
+    );
+    expect(mergeRecords(local, renamed).loser, same(local));
   });
 
   test("birleşim simetrik: mergeRecords(a, b) ile mergeRecords(b, a) aynı payload'u verir", () {

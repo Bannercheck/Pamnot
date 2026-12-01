@@ -51,8 +51,39 @@ SyncRecord? _lostLocal(SyncRecord local, SyncRecord result, bool localWins) {
   // A tombstone holds no content; an untouched ready-made list holds only
   // seed content every device has.
   if (local.deleted || local.updatedAt.isAtSameMomentAs(RecordIndex.pristineTime)) return null;
-  if (!result.deleted && _deepEquals(local.payload, result.payload)) return null;
+  if (result.deleted) return local;
+  if (_deepEquals(local.payload, result.payload)) return null;
+  if (local.type == RecordType.task && _taskContained(local.payload, result.payload)) return null;
   return local;
+}
+
+/// Task payload fields [_mergeTask] blends from both sides.
+const _mergedTaskKeys = {'done', 'completedAt', 'completedBy', 'reopenedAt', 'subtasks'};
+
+/// Whether the task in [result] still holds everything [local] did: every
+/// unmerged field is equal, a local completion stays done and every local
+/// subtask is present with its title (and done when it was done locally).
+/// Subtask order is not content.
+bool _taskContained(Map<String, Object?> local, Map<String, Object?> result) {
+  final TaskItem l, r;
+  try {
+    l = TaskItem.fromJson(local);
+    r = TaskItem.fromJson(result);
+  } catch (_) {
+    return false;
+  }
+  Map<String, Object?> unmerged(Map<String, Object?> p) => {
+    for (final e in p.entries)
+      if (!_mergedTaskKeys.contains(e.key)) e.key: e.value,
+  };
+  if (!_deepEquals(unmerged(local), unmerged(result))) return false;
+  if (l.done && !r.done) return false;
+  final byId = {for (final s in r.subtasks) s.id: s};
+  for (final s in l.subtasks) {
+    final kept = byId[s.id];
+    if (kept == null || kept.title != s.title || (s.done && !kept.done)) return false;
+  }
+  return true;
 }
 
 /// The winner with completion and subtasks merged from [other]; null when
