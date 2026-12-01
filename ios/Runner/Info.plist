@@ -59,7 +59,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Pamnot uses the microphone to hear what you say when you add a task by voice, and to turn a meeting into text when you start listening. No audio is saved.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Pamnot uses speech recognition to turn the task you say into text. Your voice may be sent to Apple for this.</string>
+	<string>Pamnot uses speech recognition to turn the task you say into text, and a meeting when you start listening. Your voice may be sent to Apple for a task; a meeting is turned into text on this device.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -83,7 +83,7 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
-	<!-- Meeting listening keeps going with the screen locked (the microphone indicator stays on); it starts only from the user's tap or the Listen to Meeting intent. Also used by the guide video's Picture in Picture (muted). See the App Store compliance doc §4.4. fetch and remote-notification: iCloud sync's app refresh task (app.pamnot.sync.refresh) and CloudKit's silent pushes; no notification permission is asked for. -->
+	<!-- Meeting listening keeps going with the screen locked (the microphone indicator stays on); it starts only from the user's tap or the Listen to Meeting intent. See the App Store compliance doc §4.4. fetch and remote-notification: iCloud sync's app refresh task (app.pamnot.sync.refresh) and CloudKit's silent pushes; no notification permission is asked for. -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

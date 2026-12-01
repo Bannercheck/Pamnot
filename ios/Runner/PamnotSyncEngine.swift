@@ -98,7 +98,8 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
     let engine = try runningEngine()
     let shared = refs.filter(\.isShared)
     let sharedEngine = shared.isEmpty ? nil : try runningSharedEngine()
-    for (target, group) in [(engine, refs.filter { !$0.isShared }), (sharedEngine, shared)] {
+    let groups: [(CKSyncEngine?, [SyncRef])] = [(engine, refs.filter { !$0.isShared }), (sharedEngine, shared)]
+    for (target, group) in groups {
       guard let target, !group.isEmpty else { continue }
       let ids = group.map(\.recordID)
       ids.forEach(store.removeOutbox(for:))

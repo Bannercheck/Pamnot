@@ -103,27 +103,40 @@ final class PamnotSharePlugin: NSObject, FlutterPlugin {
 
   // MARK: - present
 
+  /// What `present` saved before the sheet opened: the share, whether it was created then, and the
+  /// people it added.
+  private struct PreparedShare {
+    let share: CKShare
+    let created: Bool
+    let added: [CKShare.Participant]
+  }
+
   @MainActor
   private func present(zone: String, title: String, invites: [CKUserIdentity.LookupInfo], result: @escaping FlutterResult) async {
-    let share: CKShare
+    let prepared: PreparedShare
     do {
       try await requireAccount()
-      share = try await preparedShare(zoneID: SyncZone.id(zone), title: title, invites: invites)
+      prepared = try await preparedShare(zoneID: SyncZone.id(zone), title: title, invites: invites)
     } catch {
       busy = false
       return result(outcomeOrError(error))
     }
     guard let presenter = Self.topViewController() else {
       busy = false
+      await discardCancelled(prepared)
       return result("failed")
     }
     let session = ShareSheetSession(title: title) { [weak self] outcome in
       self?.sheetSession = nil
       self?.busy = false
-      if outcome != "cancelled" { self?.signalShares() }
+      if outcome != "cancelled" {
+        self?.signalShares()
+      } else {
+        Task { @MainActor [weak self] in await self?.discardCancelled(prepared) }
+      }
       result(outcome)
     }
-    let controller = ShareSheetController(share: share, container: container)
+    let controller = ShareSheetController(share: prepared.share, container: container)
     controller.availablePermissions = [.allowPrivate, .allowReadWrite]
     controller.delegate = session
     controller.onDismiss = { [weak session] in session?.dismissed() }
@@ -141,21 +154,51 @@ final class PamnotSharePlugin: NSObject, FlutterPlugin {
   /// that iCloud finds added as read-write participants, saved.
   private func preparedShare(
     zoneID: CKRecordZone.ID, title: String, invites: [CKUserIdentity.LookupInfo]
-  ) async throws -> CKShare {
+  ) async throws -> PreparedShare {
     let database = container.privateCloudDatabase
-    let share = try await existingShare(zoneID, in: database) ?? CKShare(recordZoneID: zoneID)
+    let existing = try await existingShare(zoneID, in: database)
+    let share = existing ?? CKShare(recordZoneID: zoneID)
     share.publicPermission = .none
     share[CKShare.SystemFieldKey.title] = title as CKRecordValue
+    var added: [CKShare.Participant] = []
     for participant in try await lookUp(invites) where !share.participants.contains(where: { Self.same($0, participant) }) {
       participant.permission = .readWrite
       share.addParticipant(participant)
+      added.append(participant)
     }
     let saved = try await database.modifyRecords(saving: [share], deleting: []).saveResults[share.recordID]
     guard case .success(let record)? = saved, let savedShare = record as? CKShare else {
       if case .failure(let error)? = saved { throw error }
       throw Failure.failed
     }
-    return savedShare
+    return PreparedShare(share: savedShare, created: existing == nil, added: added)
+  }
+
+  /// The sheet closed without a save or a stop: what `present` saved before it opened is taken
+  /// back, so the list does not stay shared, or people stay invited, without the user's say. A
+  /// share created for this sheet is deleted; people added for it who have not accepted are removed.
+  @MainActor
+  private func discardCancelled(_ prepared: PreparedShare) async {
+    let database = container.privateCloudDatabase
+    do {
+      if prepared.created {
+        _ = try await database.modifyRecords(saving: [], deleting: [prepared.share.recordID])
+        Self.log.info("cancelled share deleted")
+        return
+      }
+      guard !prepared.added.isEmpty,
+        let share = try await existingShare(prepared.share.recordID.zoneID, in: database)
+      else { return }
+      let pending = share.participants.filter { participant in
+        participant.acceptanceStatus == .pending && prepared.added.contains(where: { Self.same($0, participant) })
+      }
+      guard !pending.isEmpty else { return }
+      for participant in pending { share.removeParticipant(participant) }
+      _ = try await database.modifyRecords(saving: [share], deleting: [])
+      Self.log.info("cancelled invitations removed: \(pending.count, privacy: .public)")
+    } catch {
+      Self.log.error("cancelled share not taken back \((error as? CKError)?.code.rawValue ?? -1, privacy: .public)")
+    }
   }
 
   /// The participants iCloud finds for [infos]; the ones it does not find are skipped.

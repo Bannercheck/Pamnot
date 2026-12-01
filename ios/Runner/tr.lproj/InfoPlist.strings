@@ -1,5 +1,5 @@
 "NSMicrophoneUsageDescription" = "Pamnot, sesle görev eklerken söylediğini duymak ve dinlemeyi başlattığında toplantıyı yazıya dökmek için mikrofonu kullanır. Ses kaydedilmez.";
-"NSSpeechRecognitionUsageDescription" = "Pamnot, söylediğin görevi yazıya çevirmek için konuşma tanımayı kullanır. Sesin bunun için Apple'a gönderilebilir.";
+"NSSpeechRecognitionUsageDescription" = "Pamnot, söylediğin görevi ve dinlemeyi başlattığında toplantıyı yazıya çevirmek için konuşma tanımayı kullanır. Görev için sesin Apple'a gönderilebilir; toplantı bu cihazda yazıya dökülür.";
 "NSAlarmKitUsageDescription" = "Pamnot, bir görev ya da hatırlatıcı için seçtiğin saatte alarm çalar.";
 "NSCalendarsFullAccessUsageDescription" = "Pamnot, takvimindeki etkinlikleri Plan ekranında görevlerinin yanında gösterir. Etkinlikler cihazında kalır ve değiştirilmez.";
 "NSCalendarsUsageDescription" = "Pamnot, takvimindeki etkinlikleri Plan ekranında görevlerinin yanında gösterir. Etkinlikler cihazında kalır ve değiştirilmez.";

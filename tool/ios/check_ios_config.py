@@ -4,13 +4,14 @@
 Covers Info.plist, the privacy manifest, the en/tr .strings tables, the App Shortcut
 phrases in VoiceTaskIntent.swift, the launch-bridge registration in AppDelegate.swift and
 the bridge's two actions ("voice" from the App Intent only, "voice-link" for pamnot:// links),
-the meeting bridge's registration and its App Intent ("meeting"), the Reduce Transparency bridge (channel 'app.pamnot/a11y') and its registration, and the
-AlarmKit bridge (channel 'app.pamnot/alarm'), its permission text, button titles and registration,
-the calendar permission texts (iOS 17+ full access and the iOS 16 key), and the Picture in
-Picture bridge for the guide video (channel 'app.pamnot/pip'), its registration and the one
-background modes (UIBackgroundModes exactly audio, fetch and remote-notification in any order:
-meeting listening and the guide video's PiP; iCloud sync's app refresh task and silent pushes)
-and the one permitted background task identifier (app.pamnot.sync.refresh).
+the meeting bridge's registration and its App Intent ("meeting"), the Reduce Transparency
+bridge (channel 'app.pamnot/a11y') and its registration, the AlarmKit bridge (channel
+'app.pamnot/alarm'), its permission text, button titles and registration, the calendar
+permission texts (iOS 17+ full access and the iOS 16 key), the Picture in Picture bridge
+(channel 'app.pamnot/pip') and its registration, the background modes (UIBackgroundModes
+exactly audio, fetch and remote-notification in any order: meeting listening; iCloud sync's
+app refresh task and silent pushes) and the one permitted background task identifier
+(app.pamnot.sync.refresh).
 Standard library only. Prints every failure and exits 1; prints `ios config ok` on success.
 
 Usage: python3 tool/ios/check_ios_config.py
@@ -43,8 +44,9 @@ PERMISSION_TEXT = {
     "en": {
         MIC_KEY: "Pamnot uses the microphone to hear what you say when you add a task by voice, "
         "and to turn a meeting into text when you start listening. No audio is saved.",
-        SPEECH_KEY: "Pamnot uses speech recognition to turn the task you say into text. "
-        "Your voice may be sent to Apple for this.",
+        SPEECH_KEY: "Pamnot uses speech recognition to turn the task you say into text, and a meeting "
+        "when you start listening. Your voice may be sent to Apple for a task; a meeting is turned "
+        "into text on this device.",
         ALARM_KEY: "Pamnot rings an alarm at the time you set for a task or reminder.",
         CALENDAR_KEY: CALENDAR_TEXT["en"],
         CALENDAR_LEGACY_KEY: CALENDAR_TEXT["en"],
@@ -52,8 +54,9 @@ PERMISSION_TEXT = {
     "tr": {
         MIC_KEY: "Pamnot, sesle görev eklerken söylediğini duymak ve dinlemeyi başlattığında "
         "toplantıyı yazıya dökmek için mikrofonu kullanır. Ses kaydedilmez.",
-        SPEECH_KEY: "Pamnot, söylediğin görevi yazıya çevirmek için konuşma tanımayı kullanır. "
-        "Sesin bunun için Apple'a gönderilebilir.",
+        SPEECH_KEY: "Pamnot, söylediğin görevi ve dinlemeyi başlattığında toplantıyı yazıya çevirmek "
+        "için konuşma tanımayı kullanır. Görev için sesin Apple'a gönderilebilir; toplantı bu "
+        "cihazda yazıya dökülür.",
         ALARM_KEY: "Pamnot, bir görev ya da hatırlatıcı için seçtiğin saatte alarm çalar.",
         CALENDAR_KEY: CALENDAR_TEXT["tr"],
         CALENDAR_LEGACY_KEY: CALENDAR_TEXT["tr"],
@@ -67,8 +70,9 @@ FORBIDDEN_INFO_KEYS = (
     "UIRequiresFullScreen",
 )
 # Meeting listening keeps going with the screen locked (iOS shows its microphone indicator) and
-# starts only from the user's "Dinlemeyi başlat" tap or the Listen to Meeting intent; the guide
-# video's Picture in Picture also needs it (muted). Voice tasks never listen in the background.
+# starts only from the user's "Dinlemeyi başlat" tap or the Listen to Meeting intent. The guide
+# video's Picture in Picture is not used in v3 (compliance doc §4.4). Voice tasks never listen in
+# the background.
 # iCloud sync: "fetch" for its BGAppRefreshTask, "remote-notification" for CloudKit's silent
 # pushes (no notification permission is asked for). Compared in any order.
 EXPECTED_BACKGROUND_MODES = ["audio", "fetch", "remote-notification"]

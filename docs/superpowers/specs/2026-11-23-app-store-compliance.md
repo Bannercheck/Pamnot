@@ -84,7 +84,8 @@ Pamnot bugünkü haliyle App Store'a **gönderilemez**; ama engellerin hiçbiri 
   https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api ·
   neden kodları:
   https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype
-- **Durum:** `ios/` altında `PrivacyInfo.xcprivacy` yok (`find ios -name PrivacyInfo.xcprivacy` boş). **[Depo]**
+- **Durum:** ~~`ios/` altında `PrivacyInfo.xcprivacy` yok~~ — giderildi: `ios/Runner/PrivacyInfo.xcprivacy` var ve
+  Runner hedefinde (v3 içeriği için aşağıdaki not). Bu bölümün geri kalanı ilk denetimin kaydıdır. **[Depo]**
 
   Bağımlılıkların durumu **[Depo]**:
 
@@ -118,7 +119,7 @@ Pamnot bugünkü haliyle App Store'a **gönderilemez**; ama engellerin hiçbiri 
   	<key>NSPrivacyTrackingDomains</key>
   	<array/>
   	<key>NSPrivacyCollectedDataTypes</key>
-  	<array/>
+  	<array/> <!-- v3: Other User Content ve Contacts; güncel içerik ios/Runner/PrivacyInfo.xcprivacy -->
   	<key>NSPrivacyAccessedAPITypes</key>
   	<array>
   		<dict>
@@ -149,7 +150,9 @@ Pamnot bugünkü haliyle App Store'a **gönderilemez**; ama engellerin hiçbiri 
   - `C617.1` — uygulama kabındaki dosyaların zaman damgası/boyutu/üst verisi (`lib/data/store_io.dart:28,43`
     `File.exists()`; Dart bunu `stat` ile yapar).
   - SystemBootTime ve DiskSpace **eklenmez**: Runner'ın kendi kodu kullanmıyor; motorunki motorun bildiriminde.
-  - `NSPrivacyCollectedDataTypes` boş: uygulamanın kendi kodu veri toplamıyor. ML Kit'in topladığı, ML Kit'in
+  - `NSPrivacyCollectedDataTypes` (v3 öncesi taslakta boştu): v3'ten beri iCloud eşitleme ve paylaşım
+    yüzünden **Other User Content** ve **Contacts** beyan edilir, ikisi de kullanıcıya bağlı, izleme yok,
+    amaç App Functionality (§4.6, §4.7; `ios/Runner/PrivacyInfo.xcprivacy`). ML Kit'in topladığı, ML Kit'in
     bildiriminde ve App Store Connect yanıtlarında beyan edilir (§2.4).
 - **Widget hedefi eklendiğinde** `ios/PamnotWidget/PrivacyInfo.xcprivacy` da gerekir (yalnız UserDefaults
   `1C8F.1`); `ios/PamnotWidget/README.md` adım 3'teki üyelik listesine eklenir.
@@ -402,8 +405,8 @@ https://developer.apple.com/documentation/speech/asking-permission-to-use-speech
 
 | Anahtar | TR | EN |
 | --- | --- | --- |
-| `NSMicrophoneUsageDescription` | Pamnot, sesle görev eklerken söylediklerini duymak için mikrofonu kullanır. Ses kaydı saklanmaz. | Pamnot uses the microphone to hear what you say when you add a task by voice. No audio is saved. |
-| `NSSpeechRecognitionUsageDescription` | Pamnot, söylediğin görevi yazıya çevirmek için konuşma tanımayı kullanır. Sesin bunun için Apple'a gönderilebilir. | Pamnot uses speech recognition to turn the task you say into text. Your voice may be sent to Apple for this. |
+| `NSMicrophoneUsageDescription` | Pamnot, sesle görev eklerken söylediğini duymak ve dinlemeyi başlattığında toplantıyı yazıya dökmek için mikrofonu kullanır. Ses kaydedilmez. | Pamnot uses the microphone to hear what you say when you add a task by voice, and to turn a meeting into text when you start listening. No audio is saved. |
+| `NSSpeechRecognitionUsageDescription` | Pamnot, söylediğin görevi ve dinlemeyi başlattığında toplantıyı yazıya çevirmek için konuşma tanımayı kullanır. Görev için sesin Apple'a gönderilebilir; toplantı bu cihazda yazıya dökülür. | Pamnot uses speech recognition to turn the task you say into text, and a meeting when you start listening. Your voice may be sent to Apple for a task; a meeting is turned into text on this device. |
 
 "Ses kaydı saklanmaz" cümlesi doğru kalmalı: ses dosyası hiçbir yere yazılmaz (tasarım §2 hedef dışı).
 
@@ -625,7 +628,7 @@ politikasında ve Ayarlar > Sesle ekleme notunda yazılır (tasarım §6.7'de va
 ### 4.8 Son uyarı (v3, tasarım §6a)
 
 - **Ne:** zamanı geçmiş ve tamamlanmamış görev için bir yerel bildirim: saatli görevde vadeden 1 saat sonra,
-  yalnız tarihli görevde ertesi gün 09:00. Aynı ana 5'ten fazla uyarı düşerse tek özet ("5 görevin zamanı
+  yalnız tarihli görevde ertesi gün 09:00. Aynı ana 5'ten fazla uyarı düşerse tek özet ("6 görevin zamanı
   geçti"). Ayarlar > "Zamanı geçen görevler için son uyarı" ile kapatılır (varsayılan açık).
 - **Bildirim eylemleri:** **Kapat** görevi uygulamayı açmadan tamamlar (arka plan eylemi); **Ertele** Pamnot'u
   açar (`foreground` seçenekli eylem) ve tarih-saat seçicisini gösterir. Bildirime dokunmak da erteleme

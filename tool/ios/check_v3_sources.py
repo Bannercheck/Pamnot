@@ -106,6 +106,9 @@ REQUIRED = {
         "store.saveBackgroundFlags(",
         # Accepted shares (design §6) sync through a second engine on the shared database.
         "sharedCloudDatabase",
+        # The groups `erase` walks mix an engine and an optional one: the type is spelled out
+        # instead of being left to inference.
+        "let groups: [(CKSyncEngine?, [SyncRef])] =",
     ],
     # The engine's events (split out to keep each file under 400 lines).
     "PamnotSyncEngineEvents.swift": [
@@ -187,6 +190,9 @@ REQUIRED = {
     # Share invitations reach the app through the scene, at launch or while it runs.
     "SceneDelegate.swift": [
         "userDidAcceptCloudKitShareWith",
+        # FlutterSceneDelegate adopts UIWindowSceneDelegate, so Swift sees the protocol's
+        # methods as superclass members: the acceptance method must be marked `override`.
+        "override func windowScene(_ windowScene: UIWindowScene, userDidAcceptCloudKitShareWith",
         "cloudKitShareMetadata",
         "PamnotSharePlugin.accept(",
     ],
@@ -201,9 +207,26 @@ REQUIRED_IN_FUNCTION = {
     },
     "PamnotSyncEngineEvents.swift": {
         # A record pushed again while it was being sent is not reported as sent; it is queued.
-        "handleSent": ["retry.append(.saveRecord(record.recordID))", "then:"],
+        "handleSent": [
+            "retry.append(.saveRecord(record.recordID))",
+            "then:",
+            # A delete that failed for a reason other than the record or zone being gone already is
+            # tried again (Dart dropped it from its index when it asked for it).
+            "sent.failedRecordDeletes",
+            "retry.append(.deleteRecord(",
+        ],
         # Fetched system fields are stored only after the batch reached the inbox.
         "handleFetched": ["then:"],
+    },
+    "PamnotSharePlugin.swift": {
+        # A share sheet closed without saving or stopping takes back what `present` saved: a share
+        # it created is deleted, people it added who have not accepted are removed.
+        "discardCancelled": ["deleting: [prepared.share.recordID]", "removeParticipant(", ".pending"],
+    },
+    "MeetingTranscription.swift": {
+        # A route change (headphones, Bluetooth) restarts the microphone with the new input; only
+        # when that fails does listening stop as interrupted.
+        "restartAfterConfigurationChange": ["installTap()", "engine.start()", "interrupt()"],
     },
     "PamnotSyncBackground.swift": {
         # A push that is not from CloudKit is left alone.
@@ -224,6 +247,8 @@ FORBIDDEN = {
     # No public link, no read-only public access, no address book access.
     "PamnotSharePlugin.swift": ["CNContactStore", ".allowPublic", "publicPermission = .read"],
     "PamnotShareSupport.swift": ["CNContactStore", ".allowPublic", "publicPermission = .read"],
+    # FlutterSceneDelegate does not implement the acceptance method: there is no super to call.
+    "SceneDelegate.swift": ["super.windowScene("],
 }
 
 # Runner.entitlements: the iCloud container and CloudKit (design §5.4).

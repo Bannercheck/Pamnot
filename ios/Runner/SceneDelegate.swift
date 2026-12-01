@@ -14,8 +14,9 @@ class SceneDelegate: FlutterSceneDelegate {
     }
   }
 
-  /// An invitation opened while the app runs.
-  func windowScene(_ windowScene: UIWindowScene, userDidAcceptCloudKitShareWith cloudKitShareMetadata: CKShare.Metadata) {
+  /// An invitation opened while the app runs. `override`: Swift sees UIWindowSceneDelegate's
+  /// methods as members of FlutterSceneDelegate; it does not implement this one, so no super call.
+  override func windowScene(_ windowScene: UIWindowScene, userDidAcceptCloudKitShareWith cloudKitShareMetadata: CKShare.Metadata) {
     PamnotSharePlugin.accept(cloudKitShareMetadata)
   }
 }

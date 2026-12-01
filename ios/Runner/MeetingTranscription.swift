@@ -216,12 +216,27 @@ final class MeetingTranscription {
       else { return }
       MainActor.assumeIsolated { self?.interrupt() }
     })
-    // A route change (headphones, Bluetooth) stops the engine; the user resumes with the new input.
+    // A route change (headphones, Bluetooth) stops the engine: it is started again on the new input.
     observers.append(center.addObserver(
       forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
     ) { [weak self] _ in
-      MainActor.assumeIsolated { self?.interrupt() }
+      MainActor.assumeIsolated { self?.restartAfterConfigurationChange() }
     })
+  }
+
+  /// The engine stopped itself for a new input or output (it can also happen right after it starts):
+  /// listening goes on with the new input's format. Only when the microphone cannot be started again
+  /// does listening stop as interrupted, for the user to resume. A paused or stopping session stays as
+  /// it is (resume taps the input afresh).
+  private func restartAfterConfigurationChange() {
+    guard !isPaused, !isStopping, !engine.isRunning else { return }
+    do {
+      try installTap()
+      engine.prepare()
+      try engine.start()
+    } catch {
+      interrupt()
+    }
   }
 
   /// Pauses without resuming by itself; Dart shows that listening stopped.

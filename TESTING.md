@@ -89,12 +89,18 @@ otool -L "$BIN" | grep AlarmKit
 # ... ama zayıf bağla (iOS 17–25'te açılış çökmesin): LC_LOAD_WEAK_DYLIB görünmeli,
 # LC_LOAD_DYLIB görünmemeli.
 otool -l "$BIN" | grep -B2 AlarmKit.framework
+# FoundationModels (toplantı önerileri, iOS 26) de zayıf bağlanmalı:
+otool -L "$BIN" | grep FoundationModels
+otool -l "$BIN" | grep -B2 FoundationModels.framework
 ```
 
 - [ ] `flutter build ios --release --no-codesign` hatasız bitmeli (Swift uyarıları kabul, hata yok).
 - [ ] `otool -L` çıktısında `/System/Library/Frameworks/AlarmKit.framework/AlarmKit` satırı olmalı.
 - [ ] `otool -l | grep -B2 AlarmKit.framework` çıktısında `cmd LC_LOAD_WEAK_DYLIB` olmalı. `LC_LOAD_DYLIB`
       görünürse AlarmKit zayıf bağlanmamıştır: iOS 26'dan eski cihazlarda uygulama açılışta çöker.
+- [ ] `otool -l | grep -B2 FoundationModels.framework` çıktısında da `cmd LC_LOAD_WEAK_DYLIB` olmalı
+      (`otool -L` satırı yoksa çerçeve hiç bağlanmamıştır; bu da kabul). `LC_LOAD_DYLIB` görünürse
+      FoundationModels zayıf bağlanmamıştır: iOS 17–25 cihazlarda uygulama açılışta çöker.
 - [ ] Bir **iOS 17 ya da 18 simülatöründe** uygulamayı bir kez açın
       (`flutter run -d <simülatör>`): açılmalı, çökmemeli; görev ve hatırlatıcı düzenleyicide
       **Uyarı türü** görünmemeli.

@@ -199,6 +199,21 @@ extension PamnotSyncEngine {
         failed.append(["key": SyncRef(recordID: recordID)?.key ?? "", "code": code])
       }
     }
+    // Deletes are erases Dart asked for (old tombstones); Dart no longer tracks them, so a failure
+    // is tried again here unless the record or its zone is gone already.
+    for (recordID, error) in sent.failedRecordDeletes {
+      switch error.code {
+      case .unknownItem, .zoneNotFound, .userDeletedZone:
+        store.removeSystemFields(for: recordID)
+      case .permissionFailure:
+        // A shared zone this user may no longer change; its removal reaches Dart on a fetch.
+        note(error)
+        store.removeSystemFields(for: recordID)
+      default:
+        note(error)
+        retry.append(.deleteRecord(recordID))
+      }
+    }
     sent.deletedRecordIDs.forEach(store.removeSystemFields(for:))
 
     if !missingZones.isEmpty {
