@@ -11,6 +11,7 @@ import '../meetings/meetings_controller.dart';
 import 'conflict_log.dart';
 import 'inbound_result.dart';
 import 'merge.dart';
+import 'parked_records.dart';
 import 'record_codec.dart';
 import 'record_index.dart';
 import 'remote_batch.dart';
@@ -97,6 +98,15 @@ class SyncInbox {
     final apply = <String, SyncRecord>{};
     final repush = <String>{};
     final copies = <ConflictCopy>[];
+    void keepCopy(String key, RecordType type, DateTime local, DateTime remote, Map<String, Object?> payload) =>
+        copies.add(ConflictCopy(
+          key: key,
+          type: type,
+          at: clock().toUtc(),
+          localUpdatedAt: local,
+          remoteUpdatedAt: remote,
+          payload: payload,
+        ));
     final retombstone = <String, ZoneRef>{};
     final park = <String, SyncRecord>{};
     // The lists a task can go to: those here and those arriving now.
@@ -139,14 +149,7 @@ class SyncInbox {
         }
         if (saved.left[key]?.containsKey(r.zone.toString()) ?? false) {
           debugPrint('Sync record refused: $key is no longer in its zone');
-          copies.add(ConflictCopy(
-            key: key,
-            type: r.type,
-            at: clock().toUtc(),
-            localUpdatedAt: entry.updatedAt,
-            remoteUpdatedAt: r.updatedAt,
-            payload: r.payload,
-          ));
+          keepCopy(key, r.type, entry.updatedAt, r.updatedAt, r.payload);
           apply.remove(key);
           retombstone[key] = r.zone;
           continue;
@@ -155,14 +158,7 @@ class SyncInbox {
         // edit there from before the move is not a move back.
         if (saved.movedAt(key, r.zone) case final at? when !r.updatedAt.isAfter(at)) {
           debugPrint('Sync record refused: $key was edited before its move');
-          copies.add(ConflictCopy(
-            key: key,
-            type: r.type,
-            at: clock().toUtc(),
-            localUpdatedAt: entry.updatedAt,
-            remoteUpdatedAt: r.updatedAt,
-            payload: r.payload,
-          ));
+          keepCopy(key, r.type, entry.updatedAt, r.updatedAt, r.payload);
           apply.remove(key);
           continue;
         }
@@ -171,14 +167,7 @@ class SyncInbox {
         // It came back into a zone it had been moved out of and is deleted
         // there now: the version here is kept as a conflict copy.
         if (snap[key] case final item?) {
-          copies.add(ConflictCopy(
-            key: key,
-            type: r.type,
-            at: clock().toUtc(),
-            localUpdatedAt: entry.updatedAt,
-            remoteUpdatedAt: r.updatedAt,
-            payload: encodeRecord(r.type, r.id, item, entry).payload,
-          ));
+          keepCopy(key, r.type, entry.updatedAt, r.updatedAt, encodeRecord(r.type, r.id, item, entry).payload);
         }
       }
       final local = entry == null || !entry.dirty ? null : _localRecord(r.type, r.id, snap[key], entry);
@@ -189,14 +178,7 @@ class SyncInbox {
       }
       final m = mergeRecords(local, r);
       if (m.loser case final lost?) {
-        copies.add(ConflictCopy(
-          key: key,
-          type: r.type,
-          at: clock().toUtc(),
-          localUpdatedAt: lost.updatedAt,
-          remoteUpdatedAt: r.updatedAt,
-          payload: lost.payload,
-        ));
+        keepCopy(key, r.type, lost.updatedAt, r.updatedAt, lost.payload);
       }
       switch (m.winner) {
         case MergeWinner.local:
@@ -213,9 +195,15 @@ class SyncInbox {
 
     final gone = _removeZones(zones, apply, repush);
     park.removeWhere((_, r) => zones.contains(r.zone));
+    // Records that waited too long, or too many, go to the conflict log.
+    final parking = parkRecords(park, parkedSince(parked), clock());
+    for (final r in parking.expired) {
+      debugPrint('Sync parked record expired: ${r.key}');
+      keepCopy(r.key, r.type, index[r.key]?.updatedAt ?? r.updatedAt, r.updatedAt, r.payload);
+    }
     saved.parked
       ..clear()
-      ..addAll([for (final r in park.values) r.toWire()]);
+      ..addAll(parking.keep);
     final rb = _remoteBatch(apply.values, inks, gone.lists, gone.tasks);
     final removedMeetings = {
       for (final r in apply.values)
