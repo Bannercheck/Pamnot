@@ -13,6 +13,7 @@ are also blanked for the code-shape rules):
 6. Every `FlutterError(code: "...")` uses one of the fixed codes in ERROR_CODES.
 7. REQUIRED (file -> strings that must appear) and FORBIDDEN (file -> strings that
    must not appear) tables, filled in by the v3 Swift tasks.
+8. Runner.entitlements names the iCloud container iCloud.app.pamnot and CloudKit.
 
 Dart: no `debugPrint(` line in lib/features/**/*.dart interpolates a value whose
 name contains title, body, text, payload or name.
@@ -23,6 +24,7 @@ Prints "v3 sources ok" and exits 0 when everything holds; otherwise prints one
 Run from anywhere: python3 tool/ios/check_v3_sources.py
 """
 
+import plistlib
 import re
 import sys
 from pathlib import Path
@@ -34,7 +36,15 @@ RUNNER = ROOT / "ios" / "Runner"
 FEATURES = ROOT / "lib" / "features"
 
 # Later v3 Swift tasks append their file name here.
-V3_SWIFT = ["PamnotMeetingPlugin.swift", "MeetingTranscription.swift", "MeetingListenIntent.swift"]
+V3_SWIFT = [
+    "PamnotMeetingPlugin.swift",
+    "MeetingTranscription.swift",
+    "MeetingListenIntent.swift",
+    "PamnotSyncPlugin.swift",
+    "PamnotSyncEngine.swift",
+    "PamnotSyncStore.swift",
+    "PamnotSyncRecords.swift",
+]
 
 # File name -> strings that must appear (after comments are removed).
 REQUIRED = {
@@ -70,6 +80,40 @@ REQUIRED = {
         "func startListening()",
         "Task.checkCancellation()",
     ],
+    # iCloud sync (design §5): CKSyncEngine on the private database of iCloud.app.pamnot.
+    "PamnotSyncEngine.swift": [
+        "CKSyncEngineDelegate",
+        "func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async",
+        "nextRecordZoneChangeBatch",
+        "stateSerialization",
+        "serverRecordChanged",
+        "zoneNotFound",
+        "accountChange",
+        '"iCloud.app.pamnot"',
+        "privateCloudDatabase",
+    ],
+    # The sync files stay on this device, out of backups, readable after the first unlock.
+    "PamnotSyncStore.swift": [
+        "completeUntilFirstUserAuthentication",
+        "isExcludedFromBackup",
+        "encodeSystemFields",
+    ],
+    # The channel and its eleven methods; asset paths are resolved before they are checked.
+    "PamnotSyncPlugin.swift": [
+        '"app.pamnot/sync"',
+        '"start"',
+        '"push"',
+        '"erase"',
+        '"eraseZones"',
+        '"take"',
+        '"ack"',
+        '"syncNow"',
+        '"status"',
+        '"setEnabled"',
+        '"deleteCloudData"',
+        '"reset"',
+        "resolvingSymlinksInPath",
+    ],
 }
 
 # File name -> strings that must not appear (after comments are removed).
@@ -80,6 +124,13 @@ FORBIDDEN = {
     "PamnotMeetingPlugin.swift": MEETING_FORBIDDEN,
     # `start` used to download the model and open the microphone in one step.
     "MeetingTranscription.swift": MEETING_FORBIDDEN + ["static func start("],
+}
+
+# Runner.entitlements: the iCloud container and CloudKit (design §5.4).
+ENTITLEMENTS = RUNNER / "Runner.entitlements"
+REQUIRED_ENTITLEMENTS = {
+    "com.apple.developer.icloud-container-identifiers": ["iCloud.app.pamnot"],
+    "com.apple.developer.icloud-services": ["CloudKit"],
 }
 
 ERROR_CODES = {"bad_args", "unsupported", "no_account", "busy", "not_found", "failed"}
@@ -158,6 +209,24 @@ def check_tables():
                 fail(f"{table_name}: {name} is not listed in V3_SWIFT")
 
 
+def check_entitlements():
+    try:
+        with ENTITLEMENTS.open("rb") as handle:
+            entitlements = plistlib.load(handle)
+    except FileNotFoundError:
+        fail(f"{ENTITLEMENTS.relative_to(ROOT)}: missing")
+        return
+    except Exception as error:  # plistlib raises several types for a malformed file.
+        fail(f"{ENTITLEMENTS.relative_to(ROOT)}: not a property list ({error})")
+        return
+    if not isinstance(entitlements, dict):
+        fail(f"{ENTITLEMENTS.relative_to(ROOT)}: top level must be a dictionary")
+        return
+    for key, expected in REQUIRED_ENTITLEMENTS.items():
+        if entitlements.get(key) != expected:
+            fail(f"Runner.entitlements: {key} must be {expected}, found {entitlements.get(key)!r}")
+
+
 def check_dart_logging():
     if not FEATURES.is_dir():
         return
@@ -179,6 +248,7 @@ def main():
     for name in V3_SWIFT:
         check_swift_file(name)
     check_tables()
+    check_entitlements()
     check_dart_logging()
     if failures:
         for message in failures:

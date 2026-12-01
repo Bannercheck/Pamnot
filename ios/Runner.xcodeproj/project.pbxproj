@@ -18,7 +18,9 @@
 		3A22AEA9DDE2F809C17C2200 /* PamnotWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61B421414D4B26BD74BFA896 /* PamnotWidgetBundle.swift */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
 		4F982FB8CEE8C09B23ABF4B6 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D03986B301434341B440FB53 /* PrivacyInfo.xcprivacy */; };
+		5EB4E5575E7EFE2D06EE7647 /* PamnotSyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BED59F3C912155832EF8D72D /* PamnotSyncStore.swift */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
+		778F6E323955D7CDDC978E62 /* PamnotSyncRecords.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6FA2F4D9B6FE6D995C83627 /* PamnotSyncRecords.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		7F2E78039A911FCC59F06675 /* PamnotAlarmPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75A659B485E31C1D72B5E60E /* PamnotAlarmPlugin.swift */; };
@@ -28,6 +30,8 @@
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A053AF98EEB8EA50E3768FA2 /* PamnotWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4DC497DAC7806B25B20CD2BF /* PamnotWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AA41CA836DD1B3D5F188EF20 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = D3E36A99B6B01ECBA9ED0F46 /* PrivacyInfo.xcprivacy */; };
+		BFAA13AD5DC6D170DF584A09 /* PamnotSyncPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C76B419A57BEBCD1152910E8 /* PamnotSyncPlugin.swift */; };
+		BFBBB6B7805CF958DEAF21B7 /* PamnotSyncEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFE51368C4BEBE7C33DC90CA /* PamnotSyncEngine.swift */; };
 		C66A82280E7369A055EA1851 /* PamnotTodayWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BC7DD6740F464068506D269 /* PamnotTodayWidget.swift */; };
 		CA68C6FB2ABECEDB70929DEA /* MeetingListenIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09ABB9C9772E62D34DED3307 /* MeetingListenIntent.swift */; };
 		D38D7164EFEC6F945C8C48C1 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 48C014264B894F171DAE09AE /* Localizable.strings */; };
@@ -116,10 +120,14 @@
 		9905C58ADDC61B3C94E11F1F /* PamnotMeetingPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PamnotMeetingPlugin.swift; sourceTree = "<group>"; };
 		AD2E11273EDD82E644B3B16C /* tr */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = tr; path = tr.lproj/Localizable.strings; sourceTree = "<group>"; };
 		B987D975D6ADCCCA72E8C351 /* PamnotLaunchBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PamnotLaunchBridge.swift; sourceTree = "<group>"; };
+		BED59F3C912155832EF8D72D /* PamnotSyncStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PamnotSyncStore.swift; sourceTree = "<group>"; };
+		C6FA2F4D9B6FE6D995C83627 /* PamnotSyncRecords.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PamnotSyncRecords.swift; sourceTree = "<group>"; };
+		C76B419A57BEBCD1152910E8 /* PamnotSyncPlugin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PamnotSyncPlugin.swift; sourceTree = "<group>"; };
 		CF4456AA5862BD659A2541C9 /* en */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		CF7D4A271DE7C679A40A90EB /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		D03986B301434341B440FB53 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		D3E36A99B6B01ECBA9ED0F46 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		DFE51368C4BEBE7C33DC90CA /* PamnotSyncEngine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PamnotSyncEngine.swift; sourceTree = "<group>"; };
 		E5A1C0DE2F0B4A1100A1B2C3 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		F423697DDF4EF6022B9EC678 /* PamnotListWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PamnotListWidget.swift; sourceTree = "<group>"; };
 		F79B4F00E492ECAF3DCDE696 /* VoiceTaskIntent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VoiceTaskIntent.swift; sourceTree = "<group>"; };
@@ -227,6 +235,10 @@
 				9905C58ADDC61B3C94E11F1F /* PamnotMeetingPlugin.swift */,
 				61276439222F0BE9E9D6C42C /* MeetingTranscription.swift */,
 				09ABB9C9772E62D34DED3307 /* MeetingListenIntent.swift */,
+				C76B419A57BEBCD1152910E8 /* PamnotSyncPlugin.swift */,
+				DFE51368C4BEBE7C33DC90CA /* PamnotSyncEngine.swift */,
+				BED59F3C912155832EF8D72D /* PamnotSyncStore.swift */,
+				C6FA2F4D9B6FE6D995C83627 /* PamnotSyncRecords.swift */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -440,6 +452,10 @@
 				8A6403086B6C2C722FF5D0FA /* PamnotMeetingPlugin.swift in Sources */,
 				0C1E83896F40688D8157E5EF /* MeetingTranscription.swift in Sources */,
 				CA68C6FB2ABECEDB70929DEA /* MeetingListenIntent.swift in Sources */,
+				BFAA13AD5DC6D170DF584A09 /* PamnotSyncPlugin.swift in Sources */,
+				BFBBB6B7805CF958DEAF21B7 /* PamnotSyncEngine.swift in Sources */,
+				5EB4E5575E7EFE2D06EE7647 /* PamnotSyncStore.swift in Sources */,
+				778F6E323955D7CDDC978E62 /* PamnotSyncRecords.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

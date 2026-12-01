@@ -39,5 +39,8 @@ import flutter_local_notifications
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PamnotMeetingPlugin") {
       PamnotMeetingPlugin.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PamnotSyncPlugin") {
+      PamnotSyncPlugin.register(with: registrar)
+    }
   }
 }
