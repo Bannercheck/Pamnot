@@ -337,6 +337,21 @@ void main() {
     expect(fingerprint(const {'a': 1}), matches(RegExp(r'^[0-9a-f]{8}:\d+$')));
   });
 
+  test('keys bütün girdileri verir; forget girdiyi silme işareti bırakmadan düşürür', () async {
+    final app = await boot();
+    addTask(app, 'a1');
+    addTask(app, 'a2');
+    final index = await migrated(app, MemoryStore());
+    expect(index.keys, containsAll(['task:a1', 'task:a2', 'list:work']));
+    index.forget(['task:a1', 'task:nope']);
+    expect(index['task:a1'], isNull);
+    expect(index.keys, isNot(contains('task:a1')));
+    // A forgotten record that is still in the app comes back as new.
+    final diff = index.scan(snapshotApp(app));
+    expect(diff.changed, {'task:a1'});
+    expect(diff.deleted, isEmpty);
+  });
+
   test('5 000 görevlik anlık görüntünün taraması 500 ms\'nin altında', () async {
     final app = await boot();
     for (var i = 0; i < 5000; i++) {

@@ -82,6 +82,9 @@ class RecordIndex {
 
   Iterable<String> get dirtyKeys => _entries.keys.where((k) => _entries[k]!.dirty);
 
+  /// The key of every record the index knows, tombstones included.
+  Iterable<String> get keys => _entries.keys;
+
   DateTime _utcNow() => now().toUtc();
 
   /// Reads the saved index. A missing or unreadable document leaves the
@@ -196,6 +199,10 @@ class RecordIndex {
       _entries[key] = IndexEntry(fp: e.fp, updatedAt: e.updatedAt, zone: e.zone, deleted: e.deleted);
     }
   }
+
+  /// Drops the entries of [keys] without leaving a tombstone: the records
+  /// left iCloud another way (their zone was deleted), so nothing is sent.
+  void forget(Iterable<String> keys) => keys.toList().forEach(_entries.remove);
 
   /// Everything has to be sent again (the iCloud account changed).
   void markAllDirty() {

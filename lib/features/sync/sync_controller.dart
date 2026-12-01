@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../models/task.dart';
@@ -5,7 +6,11 @@ import '../../state/app_controller.dart';
 import '../meetings/meetings_controller.dart';
 import 'conflict_log.dart';
 import 'record_index.dart';
+import 'sync_archive.dart';
 import 'sync_bridge.dart';
+import 'sync_inbound.dart';
+import 'sync_outbound.dart';
+import 'sync_saved_state.dart';
 
 /// Where iCloud sync stands, as Settings shows it.
 enum SyncState { off, unsupported, noAccount, restricted, storageFull, syncing, idle, error }
@@ -25,8 +30,13 @@ class SyncStatus {
 /// Keeps the app's records and iCloud in step through [bridge]: sends local
 /// changes, applies incoming ones, and handles account changes.
 ///
-/// Skeleton: Task 23 fills it in. Until then sync is always [SyncState.off]
-/// and nothing calls the bridge.
+/// Every round runs one at a time. Local changes gather for [debounce], then
+/// only the slices whose revision changed are scanned and sent. Incoming
+/// batches are taken until the inbox is empty; each is applied in one step
+/// and acknowledged last, so a batch cut short comes again and gives the
+/// same result. Nothing reaches the bridge before the app has loaded, when
+/// the bridge is not supported, while sync is off or while the "new
+/// account" question waits for an answer.
 class SyncController extends ChangeNotifier {
   SyncController({
     required this.app,
@@ -54,23 +64,313 @@ class SyncController extends ChangeNotifier {
   /// Called with the shared zones that disappeared (Task 27).
   void Function(List<String> removedZones)? onZonesRemoved;
 
-  SyncStatus get status => const SyncStatus(state: SyncState.off);
+  /// At most this many batches are taken in one round.
+  static const _maxBatches = 1000;
+
+  late final SyncOutbox _outbox = SyncOutbox(app: app, meetings: meetings, bridge: bridge, index: index);
+  late final SyncInbox _inbox = SyncInbox(app: app, meetings: meetings, index: index, conflicts: conflicts, clock: clock);
+
+  SyncState _state = SyncState.off;
+  DateTime? _lastSync;
+  int _pending = 0;
+  bool _prompt = false;
+  bool _running = false;
+  bool _loaded = false;
+  bool _purged = false;
+  bool _quota = false;
+  bool _disposed = false;
+  late final SyncSavedState _saved = SyncSavedState(app.store);
+  Timer? _timer;
+  Future<void> _tail = Future.value();
+
+  SyncStatus get status => SyncStatus(state: _state, lastSync: _lastSync, pending: _pending);
 
   /// The signed-in iCloud user's record name; '' when unknown.
-  String get me => '';
+  String get me => _saved.me;
 
   /// Waiting for the answer to "upload this device's data to the new account?".
-  bool get accountPrompt => false;
+  bool get accountPrompt => _prompt;
 
-  Future<void> start() async {}
+  Future<void> start() => _guarded(_start);
 
-  Future<void> onResume() async {}
+  Future<void> onResume() => _guarded(() async {
+    if (_running) return _round();
+    await _start();
+  });
 
-  Future<void> syncNow() async {}
+  Future<void> syncNow() => _guarded(() async {
+    if (_running) await _round();
+  });
 
-  Future<void> setEnabled(bool enabled) async {}
+  /// Sends the changes still gathering now (the app goes to the background).
+  Future<void> flush() => _guarded(() async {
+    _timer?.cancel();
+    if (!_running) return;
+    await inkReady(app);
+    _outbox.collect();
+    await _send(retry: true);
+  });
 
-  Future<void> deleteCloudData() async {}
+  /// Turns sync on or off. Off keeps the data here and in iCloud.
+  Future<void> setEnabled(bool enabled) async {
+    app.updateSettings(app.settings.copyWith(iCloudSync: enabled));
+    if (!bridge.isSupported) return _set(SyncState.unsupported);
+    if (!enabled) _stop(SyncState.off);
+    await _guarded(() async {
+      await bridge.setEnabled(enabled);
+      if (enabled) await _start();
+    });
+  }
 
-  Future<void> answerAccountPrompt({required bool upload}) async {}
+  /// Deletes this app's data in iCloud and turns sync off; the data here
+  /// stays and is all sent again when sync is turned back on. Errors reach
+  /// the caller.
+  Future<void> deleteCloudData() async {
+    if (!bridge.isSupported) return;
+    await _serial(() async {
+      await _loadOnce();
+      await bridge.deleteCloudData();
+      app.updateSettings(app.settings.copyWith(iCloudSync: false));
+      _stop(SyncState.off);
+      await bridge.setEnabled(false);
+      index.markAllDirty();
+      _saved.resendAll = true;
+      await saveIndex(index);
+      await _saved.save();
+    });
+  }
+
+  /// Answers the "new account" question. No (the default) archives this
+  /// device's data on the device and empties it, so the new account's data
+  /// comes down; yes sends this device's data to the new account. Errors
+  /// reach the caller and the question stays.
+  Future<void> answerAccountPrompt({required bool upload}) async {
+    if (!_prompt || !bridge.isSupported) return;
+    await _serial(() async {
+      if (!upload) {
+        await archiveLocalData(app, meetings, clock());
+        await clearLocalData(app, meetings);
+        restartIndex(index, snapshotAll(app, meetings, null), clock());
+      }
+      await bridge.reset();
+      if (upload) index.markAllDirty();
+      _saved
+        ..resendAll = true
+        ..retry.clear()
+        ..me = '';
+      _prompt = false;
+      await saveIndex(index);
+      await _saved.save();
+      notifyListeners();
+    });
+    await start();
+  }
+
+  // ------------------------------------------------------------------ rounds
+
+  Future<void> _start() async {
+    if (_disposed || !app.loaded) return;
+    if (!bridge.isSupported) return _set(SyncState.unsupported);
+    await _loadOnce();
+    if (_prompt) return;
+    if (!app.settings.iCloudSync) return _stop(SyncState.off);
+    if (!await _accept(await bridge.start(enabled: true))) return;
+    _running = true;
+    _set(SyncState.syncing);
+    await inkReady(app);
+    if (!_purged) _purged = await _outbox.purge(clock());
+    _outbox.collect(all: true);
+    final resend = _saved.resendAll;
+    if (resend) _outbox.queue(index.dirtyKeys);
+    await _send(retry: true);
+    if (resend) {
+      // Whatever the bridge did not take is in the retry set now.
+      _saved.resendAll = false;
+      await _saved.save();
+    }
+    await _receive();
+    await _refresh();
+  }
+
+  /// Sends what changed, asks the engine to sync, then takes what came.
+  Future<void> _round() async {
+    _timer?.cancel();
+    await inkReady(app);
+    _outbox.collect();
+    await _send(retry: true);
+    await bridge.syncNow();
+    await _receive();
+    await _refresh();
+  }
+
+  Future<void> _receive() async {
+    for (var i = 0; i < _maxBatches && _running && !_disposed; i++) {
+      final batch = await bridge.take();
+      if (batch.token.isEmpty || !await _handle(batch)) return;
+    }
+  }
+
+  /// Applies one batch; false when the round has to stop (account change).
+  Future<bool> _handle(IncomingBatch b) async {
+    switch (b.account) {
+      case 'switched':
+        _askAboutAccount();
+        return false;
+      case 'signedIn':
+        if (!await _accept(await bridge.status())) return false;
+    }
+    index.markSent(b.sent);
+    _saved.retry
+      ..removeAll(b.sent)
+      ..addAll([for (final f in b.failed) f.key]);
+    if (b.failed.any((f) => f.code == 'quota')) {
+      _quota = true;
+    } else if (b.sent.isNotEmpty) {
+      _quota = false;
+    }
+    final result = await _inbox.apply(b, collectLocal: _outbox.collect);
+    _outbox
+      ..queue(result.repush)
+      ..collect();
+    // The refused records wait for the next round, not this one.
+    await _send(retry: false);
+    await bridge.ack(b.token);
+    if (result.removedShared.isNotEmpty) onZonesRemoved?.call(result.removedShared);
+    final before = result.tasksBefore;
+    if (before != null) onTasksApplied?.call(before, List.of(app.tasks));
+    if (b.account == 'signedOut') {
+      _stop(SyncState.noAccount);
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _send({required bool retry}) async {
+    final failed = await _outbox.send(extra: retry ? _saved.retry.toList() : const []);
+    if (retry) _saved.retry.clear();
+    _saved.retry.addAll(failed);
+    await _saved.save();
+  }
+
+  Future<void> _refresh() async {
+    final s = await bridge.status();
+    if (!await _accept(s)) return;
+    _lastSync = s.lastSync;
+    _pending = s.pending;
+    _set(_quota || s.error == 'quota'
+        ? SyncState.storageFull
+        : s.error != null
+            ? SyncState.error
+            : SyncState.idle);
+  }
+
+  /// Whether sync can go on with the account in [s]. A new user record
+  /// name asks the "new account" question first.
+  Future<bool> _accept(BridgeStatus s) async {
+    switch (s.account) {
+      case CloudAccount.noAccount:
+        _stop(SyncState.noAccount);
+        return false;
+      case CloudAccount.restricted:
+        _stop(SyncState.restricted);
+        return false;
+      case CloudAccount.unknown:
+        _stop(SyncState.error);
+        return false;
+      case CloudAccount.available:
+    }
+    if (s.me.isEmpty || s.me == _saved.me) return true;
+    if (_saved.me.isNotEmpty) {
+      _askAboutAccount();
+      return false;
+    }
+    _saved.me = s.me;
+    await _saved.save();
+    return true;
+  }
+
+  void _askAboutAccount() {
+    _prompt = true;
+    _stop(_state);
+    notifyListeners();
+  }
+
+  // ----------------------------------------------------------------- plumbing
+
+  Future<void> _loadOnce() async {
+    if (_loaded) return;
+    _loaded = true;
+    await index.load();
+    await conflicts.load();
+    await _saved.load();
+    app.addListener(_onAppChanged);
+    meetings.addListener(_onMeetingsChanged);
+    bridge.onSignal = _onSignal;
+  }
+
+  void _onAppChanged() {
+    if (_running && _outbox.hasChanges) _schedule();
+  }
+
+  void _onMeetingsChanged() {
+    _outbox.meetingsChanged();
+    if (_running) _schedule();
+  }
+
+  void _schedule() {
+    _timer?.cancel();
+    _timer = Timer(debounce, () => unawaited(flush()));
+  }
+
+  void _onSignal(String signal) {
+    if (!_running) return;
+    unawaited(_guarded(() async {
+      if (!_running) return;
+      if (signal == 'inbox') await _receive();
+      await _refresh();
+    }));
+  }
+
+  void _stop(SyncState state) {
+    _running = false;
+    _timer?.cancel();
+    _set(state);
+  }
+
+  void _set(SyncState state) {
+    if (_state == state || _disposed) return;
+    _state = state;
+    notifyListeners();
+  }
+
+  /// Runs [task] after every earlier one, in call order.
+  Future<T> _serial<T>(Future<T> Function() task) {
+    final run = _tail.then((_) => task());
+    _tail = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  /// [_serial], with a failure logged (no user text) and shown as an error;
+  /// the next round tries again.
+  Future<void> _guarded(Future<void> Function() task) => _serial(() async {
+    try {
+      await task();
+    } catch (e) {
+      debugPrint('Sync round failed: ${e.runtimeType}');
+      if (!_disposed) _set(SyncState.error);
+    }
+  });
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _running = false;
+    _timer?.cancel();
+    if (_loaded) {
+      app.removeListener(_onAppChanged);
+      meetings.removeListener(_onMeetingsChanged);
+      bridge.onSignal = null;
+    }
+    super.dispose();
+  }
 }
