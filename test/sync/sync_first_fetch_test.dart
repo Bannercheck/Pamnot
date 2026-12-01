@@ -81,4 +81,54 @@ void main() {
     expect(t.initialFetchDone, isFalse);
     expect(t.fetching, isFalse);
   });
+
+  test('boş take ile status arasında ilk getirme biterse son toplu iş bildirim üretmez (durum take\'ten önce okunur)',
+      () async {
+    final bridge = _RacingBridge();
+    final d = await env.boot(bridge: bridge);
+    bridge.statusValue = const BridgeStatus(account: CloudAccount.available, me: '_me');
+    final calls = <int>[];
+    d.sync.onTasksApplied = (before, after) => calls.add(after.length);
+    await d.sync.start();
+
+    bridge.statusValue = fetching;
+    // The engine finishes its first fetch while the empty take is answered:
+    // the last batch lands right after it and the status reads done.
+    bridge.onEmptyTake = () {
+      bridge.statusValue = fetched;
+      bridge.inbox.add(batchOf('last', [taskIn('work', 'r9')]));
+    };
+    bridge.signal('inbox');
+    await d.settle();
+    // The native side signals the batch that arrived.
+    bridge.signal('inbox');
+    await d.settle();
+    expect(d.app.tasks.map((t) => t.id), contains('r9'));
+    expect(calls, isEmpty);
+
+    // The next empty inbox, with the status read before it done, settles.
+    bridge.signal('status');
+    await d.settle();
+    bridge.inbox.add(batchOf('next', [taskIn('work', 'r10')]));
+    bridge.signal('inbox');
+    await d.settle();
+    expect(calls, hasLength(1));
+  });
+}
+
+/// A bridge whose engine finishes its first fetch while an empty [take] is
+/// being answered (Final fix F2).
+class _RacingBridge extends LoggingSyncBridge {
+  void Function()? onEmptyTake;
+
+  @override
+  Future<IncomingBatch> take({int max = 200}) async {
+    final b = await super.take(max: max);
+    if (b.token.isEmpty && onEmptyTake != null) {
+      final hook = onEmptyTake!;
+      onEmptyTake = null;
+      hook();
+    }
+    return b;
+  }
 }

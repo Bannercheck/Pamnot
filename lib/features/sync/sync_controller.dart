@@ -227,8 +227,9 @@ class SyncController extends ChangeNotifier {
 
   Future<void> _receive() async {
     for (var i = 0; i < _maxBatches && _running && !_disposed; i++) {
+      final before = _settling ? await bridge.status() : null;
       final batch = await bridge.take();
-      if (batch.token.isEmpty) return _settle();
+      if (batch.token.isEmpty) return _settle(before);
       if (!await _handle(batch)) return;
     }
   }
