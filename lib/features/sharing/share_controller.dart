@@ -45,14 +45,16 @@ class ShareController extends ChangeNotifier implements ShareDirectory {
   final List<GroupMember> _people = [];
   Future<void> _saving = Future.value();
 
-  /// Reads the stored shares and listens for share changes. A corrupt
-  /// document means nothing is known; an entry that cannot be read is
-  /// skipped. Calls nothing native.
+  /// Reads the stored shares and listens for share changes. An entry that
+  /// cannot be read is skipped. A document that cannot be decoded leaves
+  /// nothing known: everything else is done, then a [FormatException] tells
+  /// the caller (sync then counts whether a list is shared as not known).
+  /// Calls nothing native.
   Future<void> load() async {
     final doc = _decode(await store.read(storeKey));
     _shares.clear();
     _people.clear();
-    final lists = doc['lists'];
+    final lists = doc?['lists'];
     if (lists is Map) {
       for (final MapEntry(:key, :value) in lists.entries) {
         if (key is! String || value is! List) continue;
@@ -60,21 +62,23 @@ class ShareController extends ChangeNotifier implements ShareDirectory {
         if (people.isNotEmpty) _shares[key] = List.unmodifiable(people);
       }
     }
-    final people = doc['people'];
+    final people = doc?['people'];
     if (people is List) _remember([for (final m in people) ?GroupMember.fromJson(m)]);
     bridge.onSignal = (_) => unawaited(refresh());
     notifyListeners();
+    if (doc == null) throw const FormatException('Share document cannot be decoded');
   }
 
-  static Map<Object?, Object?> _decode(String? raw) {
+  /// The stored document; null when it cannot be decoded.
+  static Map<Object?, Object?>? _decode(String? raw) {
     if (raw == null) return const {};
     try {
       final doc = jsonDecode(raw);
       if (doc is Map) return doc;
     } on FormatException {
-      // Corrupt: nothing known.
+      // Corrupt.
     }
-    return const {};
+    return null;
   }
 
   /// Asks the bridge who is in the share of [listId], or of every list that

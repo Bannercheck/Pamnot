@@ -95,10 +95,11 @@ void main() {
   });
 
   /// A device whose sync has started (unless [start] is false), with its
-  /// loaded share controller.
+  /// loaded share controller (not loaded when [load] is false).
   Future<(Device, ShareController, _OrderedShareBridge)> boot({
     String me = '_me',
     bool start = true,
+    bool load = true,
     Map<String, String>? docs,
   }) async {
     final bridge = LoggingSyncBridge()..statusValue = BridgeStatus(account: CloudAccount.available, me: me);
@@ -109,7 +110,7 @@ void main() {
     final c = ShareController(app: d.app, sync: d.sync, bridge: share, store: d.store);
     controllers.add(c);
     d.sync.onZonesRemoved = c.zonesRemoved;
-    await c.load();
+    if (load) await c.load();
     if (start) await d.sync.start();
     return (d, c, share);
   }
@@ -426,9 +427,17 @@ void main() {
     expect(c.isShared('work'), isFalse);
   });
 
-  test('bozuk shares belgesi boş sayılır', () async {
+  test('bozuk shares belgesi boş sayılır; çözülemeyen belge yüklemede bilinmiyor bildirir', () async {
     for (final doc in ['{not json', '[]', '{"v":1,"lists":7}', '{"v":1,"lists":{"work":[{"id":3}]},"people":[1]}']) {
-      final (_, c, _) = await boot(start: false, docs: {ShareController.storeKey: doc});
+      final (_, c, _) = await boot(start: false, load: false, docs: {ShareController.storeKey: doc});
+      // Seventh final fix wave F2: a document that cannot be decoded is
+      // reported, so sync counts whether a list is shared as not known.
+      final undecodable = doc == '{not json' || doc == '[]';
+      if (undecodable) {
+        await expectLater(c.load(), throwsFormatException, reason: doc);
+      } else {
+        await c.load();
+      }
       expect(c.isShared('work'), isFalse, reason: doc);
       expect(c.infoFor('work'), isNull, reason: doc);
       expect(c.knownPeople(), isEmpty, reason: doc);
