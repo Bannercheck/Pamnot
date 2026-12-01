@@ -132,8 +132,24 @@ class SyncInbox {
           if (r.type == RecordType.list && r.deleted) ?r.zone.localListId,
         for (final z in zones) ?z.localListId,
       });
+    // Where each record lives after this batch: a record moved to another
+    // zone comes as a live record there and a tombstone in the zone it
+    // left, in either order. The tombstone never deletes it (Final fix F1).
+    final liveZone = <String, SyncRecord>{};
+    for (final r in decoded.records) {
+      if (r.deleted) continue;
+      final key = recordKey(r.type, r.id);
+      if (liveZone[key] case final seen? when seen.updatedAt.isAfter(r.updatedAt)) continue;
+      liveZone[key] = r;
+    }
     for (final r in decoded.records) {
       final key = recordKey(r.type, r.id);
+      final live = r.deleted ? liveZone[key] : null;
+      if (live != null && live.zone != r.zone) {
+        debugPrint('Sync tombstone of a moved record ignored: $key');
+        _sawLeave(key, r);
+        continue;
+      }
       if (r.type == RecordType.task && !r.deleted && !zones.contains(r.zone) && !lists.contains(r.zone.localListId)) {
         park[key] = r;
         continue;
@@ -148,6 +164,7 @@ class SyncInbox {
         // copy) and the tombstone goes there again.
         if (r.deleted) {
           debugPrint('Sync tombstone from a left zone ignored: $key');
+          _sawLeave(key, r);
           continue;
         }
         if (saved.left[key]?.containsKey(r.zone.toString()) ?? false) {
@@ -163,6 +180,35 @@ class SyncInbox {
           apply.remove(key);
           retombstone[key] = r.zone;
           continue;
+        }
+        // Another device of this account moved it out of that zone; an
+        // edit there from before the move is not a move back.
+        if (_movedAt(key, r.zone) case final at? when !r.updatedAt.isAfter(at)) {
+          debugPrint('Sync record refused: $key was edited before its move');
+          copies.add(ConflictCopy(
+            key: key,
+            type: r.type,
+            at: clock().toUtc(),
+            localUpdatedAt: entry.updatedAt,
+            remoteUpdatedAt: r.updatedAt,
+            payload: r.payload,
+          ));
+          apply.remove(key);
+          continue;
+        }
+      }
+      if (r.deleted && entry != null && !entry.deleted && entry.zone == r.zone && _movedAt(key, r.zone) != null) {
+        // It came back into a zone it had been moved out of and is deleted
+        // there now: the version here is kept as a conflict copy.
+        if (snap[key] case final item?) {
+          copies.add(ConflictCopy(
+            key: key,
+            type: r.type,
+            at: clock().toUtc(),
+            localUpdatedAt: entry.updatedAt,
+            remoteUpdatedAt: r.updatedAt,
+            payload: encodeRecord(r.type, r.id, item, entry).payload,
+          ));
         }
       }
       final local = entry == null || !entry.dirty ? null : _localRecord(r.type, r.id, snap[key], entry);
@@ -234,6 +280,20 @@ class SyncInbox {
       retombstone: retombstone,
       tasksBefore: before,
     );
+  }
+
+  /// Notes that [tombstone]'s record left its zone for another one.
+  void _sawLeave(String key, SyncRecord tombstone) {
+    final zones = saved.seenLeft[key] ??= {};
+    final at = tombstone.updatedAt.millisecondsSinceEpoch;
+    final name = tombstone.zone.toString();
+    if ((zones[name] ?? 0) < at) zones[name] = at;
+  }
+
+  /// When another device moved [key] out of [zone]; null when none did.
+  DateTime? _movedAt(String key, ZoneRef zone) {
+    final at = saved.seenLeft[key]?[zone.toString()];
+    return at == null ? null : DateTime.fromMillisecondsSinceEpoch(at, isUtc: true);
   }
 
   /// This device's unsent version of a record, as iCloud would get it.

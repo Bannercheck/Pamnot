@@ -263,6 +263,11 @@ class SyncOutbox {
       saved.left[key]?.remove(name);
       if (saved.left[key]?.isEmpty ?? false) saved.left.remove(key);
     }
+    // Moves seen from other devices are only remembered for as long.
+    saved.seenLeft.removeWhere((_, zones) {
+      zones.removeWhere((_, at) => at < cutoff.millisecondsSinceEpoch);
+      return zones.isEmpty;
+    });
     index.purge();
     await saveIndex(index);
     await saved.save();

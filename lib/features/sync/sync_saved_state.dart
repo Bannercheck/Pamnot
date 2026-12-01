@@ -41,6 +41,13 @@ class SyncSavedState {
   /// in each such zone until it is erased after the tombstone period.
   final Map<String, Map<String, int>> left = {};
 
+  /// For a record another device of this account moved to another zone:
+  /// the zones it left (by [ZoneRef.toString]) with the time of the
+  /// tombstone that said so, in UTC milliseconds. A copy that comes back
+  /// into such a zone with an older time is someone's edit made before they
+  /// saw the move: it is kept as a conflict copy, not taken.
+  final Map<String, Map<String, int>> seenLeft = {};
+
   /// Incoming records (channel form) whose list is not on this device yet;
   /// applied once the list arrives.
   final List<Map<String, Object?>> parked = [];
@@ -59,16 +66,8 @@ class SyncSavedState {
       resendAll = j['resendAll'] == true;
       cloudRemoved = j['cloudRemoved'] == true;
       caughtUp = j['caughtUp'] == true;
-      if (j['left'] case final Map<Object?, Object?> m) {
-        for (final MapEntry(:key, :value) in m.entries) {
-          if (key is! String || value is! Map) continue;
-          final zones = {
-            for (final z in value.entries)
-              if (z.key is String && z.value is int) z.key as String: z.value as int,
-          };
-          if (zones.isNotEmpty) left[key] = zones;
-        }
-      }
+      _readZoneTimes(j['left'], left);
+      _readZoneTimes(j['seenLeft'], seenLeft);
       if (j['parked'] case final List<Object?> wires) {
         parked.addAll([
           for (final w in wires)
@@ -85,6 +84,18 @@ class SyncSavedState {
     }
   }
 
+  static void _readZoneTimes(Object? raw, Map<String, Map<String, int>> into) {
+    if (raw is! Map) return;
+    for (final MapEntry(:key, :value) in raw.entries) {
+      if (key is! String || value is! Map) continue;
+      final zones = {
+        for (final z in value.entries)
+          if (z.key is String && z.value is int) z.key as String: z.value as int,
+      };
+      if (zones.isNotEmpty) into[key] = zones;
+    }
+  }
+
   /// Writes the document when it changed. A failed write is logged; the
   /// next save tries again.
   Future<void> save() async {
@@ -96,6 +107,7 @@ class SyncSavedState {
       if (cloudRemoved) 'cloudRemoved': true,
       if (caughtUp) 'caughtUp': true,
       if (left.isNotEmpty) 'left': left,
+      if (seenLeft.isNotEmpty) 'seenLeft': seenLeft,
       if (parked.isNotEmpty) 'parked': parked,
     });
     if (doc == _written) return;

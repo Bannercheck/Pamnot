@@ -143,7 +143,8 @@ class SyncController extends ChangeNotifier {
       // The zones are gone, with every tombstone in them.
       _saved
         ..resendAll = true
-        ..left.clear();
+        ..left.clear()
+        ..seenLeft.clear();
       await saveIndex(index);
       await _saved.save();
     });
@@ -168,6 +169,7 @@ class SyncController extends ChangeNotifier {
         ..retry.clear()
         ..parked.clear()
         ..left.clear()
+        ..seenLeft.clear()
         ..caughtUp = false
         ..me = '';
       _prompt = false;
