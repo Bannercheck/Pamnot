@@ -249,6 +249,23 @@ void main() {
       expect(calls[4].arguments, {'enabled': true});
     });
 
+    test('refetch kanal sözleşmesine uyar; boş liste kanala gitmez (dördüncü son düzeltme F2)', () async {
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (c) async {
+        calls.add(c);
+        return null;
+      });
+      final b = MethodChannelSyncBridge();
+      await b.refetch(const []);
+      await b.refetch([(type: RecordType.list, id: 'P1', zone: ZoneRef.forList('P1'))]);
+      expect(calls.map((c) => c.method), ['refetch']);
+      expect(calls.single.arguments, {
+        'refs': [
+          {'type': 'list', 'id': 'P1', 'zone': 'list-P1'},
+        ],
+      });
+    });
+
     test('Swift → Dart signal yalnız inbox ve status için iletilir', () async {
       final b = MethodChannelSyncBridge();
       final got = <String>[];

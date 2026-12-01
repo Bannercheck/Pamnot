@@ -11,6 +11,8 @@ import UIKit
 /// - `take {max: 1...500}` → `{token, records, conflicts, removedZones, sent, failed, account?}`;
 ///   `ack {token}` drops what that `take` returned.
 /// - `syncNow`, `setEnabled {enabled}`, `deleteCloudData`, `reset`.
+/// - `refetch {refs: [{type, id, zone}]}` reads those records from iCloud again; the ones found
+///   come into the inbox as an ordinary batch, the others are skipped.
 /// The engine calls Dart's `signal` with "inbox" or "status". Silent pushes reach this plugin as an
 /// application delegate and go to `PamnotSyncBackground`. `push` and `erase` take records of shared
 /// zones (`shared:<owner>:list-<id>`) too, which go to the shared database; `eraseZones` takes only
@@ -65,6 +67,11 @@ final class PamnotSyncPlugin: NSObject, FlutterPlugin {
       switch Self.list(arguments?["refs"], Self.ref) {
       case .bad, .shared: result(Self.badArgs("erase needs {refs: at most 500 of {type, id, zone}}"))
       case .ok(let refs): answer(result) { try await engine.erase(refs) }
+      }
+    case "refetch":
+      switch Self.list(arguments?["refs"], Self.ref) {
+      case .bad, .shared: result(Self.badArgs("refetch needs {refs: at most 500 of {type, id, zone}}"))
+      case .ok(let refs): answer(result) { try await engine.refetch(refs) }
       }
     case "eraseZones":
       switch Self.list(arguments?["zones"], Self.zone) {

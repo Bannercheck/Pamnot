@@ -128,17 +128,24 @@ extension PamnotSyncEngine {
     deliver(["account": kind])
   }
 
-  /// What iCloud sends goes to Dart; system fields are stored and the outbox changed only once
-  /// the batch is in the inbox.
+  /// What iCloud sends goes to Dart through `deliverFetched`.
   private func handleFetched(_ changes: CKSyncEngine.Event.FetchedRecordZoneChanges, syncEngine: CKSyncEngine) {
+    let fetched: [CKRecord] = changes.modifications.map { $0.record }
+    let deleted: [CKRecord.ID] = changes.deletions.map { $0.recordID }
+    deliverFetched(fetched, deleted: deleted, syncEngine: syncEngine)
+  }
+
+  /// Hands [fetched] records of [syncEngine]'s database to Dart as one incoming batch; system
+  /// fields are stored and the outbox changed only once the batch is in the inbox. [deleted] are
+  /// records iCloud erased. Also used by `refetch`.
+  func deliverFetched(_ fetched: [CKRecord], deleted: [CKRecord.ID], syncEngine: CKSyncEngine) {
     var records: [[String: Any]] = []
     var conflicts: [[String: Any]] = []
     var sentKeys: [String] = []
     var adopted: [CKRecord] = []
     var superseded: [CKRecord.ID] = []
     // Only Pamnot records; a zone's share record (`cloudkit.share`) is not one.
-    for modification in changes.modifications where SyncRef(recordID: modification.record.recordID) != nil {
-      let record = modification.record
+    for record in fetched where SyncRef(recordID: record.recordID) != nil {
       switch store.outboxHolds(record) {
       case .none:
         // Nothing waits here: iCloud's version is the current one.
@@ -162,7 +169,6 @@ extension PamnotSyncEngine {
     }
     // Deletions in iCloud only erase what Dart already dropped (old tombstones, moved records);
     // a record deleted by the user arrives above as a record marked deleted.
-    let deleted = changes.deletions.map(\.recordID)
     log.info("sync fetched \(records.count, privacy: .public) records, \(conflicts.count, privacy: .public) conflicts")
     var batch: [String: Any] = [:]
     if !records.isEmpty { batch["records"] = records }

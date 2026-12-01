@@ -50,6 +50,7 @@ V3_SWIFT = [
     "PamnotSyncEngineEvents.swift",
     "PamnotSyncBackground.swift",
     "PamnotSyncEngineSharing.swift",
+    "PamnotSyncEngineRefetch.swift",
     "PamnotSharePlugin.swift",
     "PamnotShareSupport.swift",
     "SceneDelegate.swift",
@@ -162,6 +163,23 @@ REQUIRED = {
         "PamnotSyncBackground.handleRemoteNotification(",
         '"initialFetchDone": status.initialFetchDone',
         '"fetching": status.fetching',
+        # Placeholder lists ask for their real records again (fourth final fix wave F2).
+        '"refetch"',
+        "engine.refetch(refs)",
+    ],
+    # Reading given records again: the async per-record API, each result checked on its own;
+    # what is found goes to Dart as an ordinary incoming batch (fourth final fix wave F2).
+    "PamnotSyncEngineRefetch.swift": [
+        "extension PamnotSyncEngine",
+        "func refetch(_ refs: [SyncRef]) async throws",
+        "exclusive {",
+        "runningEngine()",
+        ".records(for: ids)",
+        "[CKRecord.ID: Result<CKRecord, Error>]",
+        "case .success(let record)",
+        "privateCloudDatabase",
+        "sharedCloudDatabase",
+        "deliverFetched(",
     ],
     # Silent pushes and the app refresh task (design §5): no Dart needed, no permission asked.
     "PamnotSyncBackground.swift": [
@@ -241,8 +259,10 @@ REQUIRED_IN_FUNCTION = {
             "saveHeldZones(",
             "queueZones(neverKnown",
         ],
-        # Fetched system fields are stored only after the batch reached the inbox.
-        "handleFetched": ["then:"],
+        # Fetched system fields are stored only after the batch reached the inbox. A refetch goes
+        # the same way (fourth final fix wave F2).
+        "handleFetched": ["deliverFetched("],
+        "deliverFetched": ["then:", "store.outboxHolds("],
         # A private zone deleted in iCloud is held, never created again by the engine itself
         # (background runs included); only Dart turning sync on, or a reset, releases it.
         "handleRemovedZones": ["saveHeldZones(", "dropPending(inZones:"],

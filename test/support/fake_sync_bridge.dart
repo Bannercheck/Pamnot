@@ -90,4 +90,26 @@ class FakeSyncBridge implements SyncBridge {
     resets++;
     inbox.clear();
   }
+
+  /// The records iCloud holds for [refetch], by `<type>:<id>`, channel form.
+  final Map<String, Map<String, Object?>> cloud = {};
+
+  /// Every ref asked for again, in order.
+  final List<RecordRef> refetched = [];
+
+  /// The next [refetch] throws once.
+  bool failNextRefetch = false;
+
+  int _refetches = 0;
+
+  @override
+  Future<void> refetch(List<RecordRef> refs) async {
+    if (failNextRefetch) {
+      failNextRefetch = false;
+      throw StateError('refetch failed');
+    }
+    refetched.addAll(refs);
+    final found = [for (final r in refs) ?cloud['${r.type.name}:${r.id}']];
+    if (found.isNotEmpty) inbox.add(IncomingBatch(token: 'refetch-${++_refetches}', records: found));
+  }
 }

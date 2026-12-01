@@ -177,6 +177,11 @@ abstract class SyncBridge {
   /// After an account change: the engine state and the inbox are cleared.
   Future<void> reset();
 
+  /// Reads [refs] from iCloud again, whatever the engine has seen: those
+  /// found come into the inbox as an ordinary batch, those not found are
+  /// skipped. Completes once that batch is in the inbox.
+  Future<void> refetch(List<RecordRef> refs);
+
   /// Called with 'inbox' (a batch is waiting) or 'status' (status changed).
   set onSignal(void Function(String signal)? handler);
 }
@@ -218,6 +223,9 @@ class NoSyncBridge implements SyncBridge {
 
   @override
   Future<void> reset() async {}
+
+  @override
+  Future<void> refetch(List<RecordRef> refs) async {}
 
   @override
   set onSignal(void Function(String signal)? handler) {}
@@ -306,6 +314,17 @@ class MethodChannelSyncBridge implements SyncBridge {
 
   @override
   Future<void> reset() => _channel.invokeMethod<void>('reset');
+
+  /// At most [maxBatch] refs go in one call.
+  @override
+  Future<void> refetch(List<RecordRef> refs) async {
+    for (var i = 0; i < refs.length; i += maxBatch) {
+      final chunk = refs.sublist(i, i + maxBatch > refs.length ? refs.length : i + maxBatch);
+      await _channel.invokeMethod<void>('refetch', {
+        'refs': [for (final r in chunk) recordRefToWire(r)],
+      });
+    }
+  }
 }
 
 /// The channel bridge on iOS; [NoSyncBridge] everywhere else.

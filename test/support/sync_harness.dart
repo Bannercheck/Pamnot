@@ -98,6 +98,12 @@ class LoggingSyncBridge extends FakeSyncBridge {
     calls.add('reset');
     return super.reset();
   }
+
+  @override
+  Future<void> refetch(List<RecordRef> refs) {
+    calls.add('refetch');
+    return super.refetch(refs);
+  }
 }
 
 final created = DateTime.utc(2026, 11, 1, 8);

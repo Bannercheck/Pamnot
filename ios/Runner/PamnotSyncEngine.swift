@@ -348,13 +348,13 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
     }
   }
 
-  private func runningEngine() throws -> CKSyncEngine {
+  func runningEngine() throws -> CKSyncEngine {
     guard account == "available" else { throw Failure.noAccount }
     guard let engine else { throw Failure.notRunning }
     return engine
   }
 
-  private func runningSharedEngine() throws -> CKSyncEngine {
+  func runningSharedEngine() throws -> CKSyncEngine {
     guard account == "available" else { throw Failure.noAccount }
     guard let sharedEngine else { throw Failure.notRunning }
     return sharedEngine
