@@ -232,9 +232,10 @@ REQUIRED_IN_FUNCTION = {
         "handleFetched": ["then:"],
     },
     "PamnotSharePlugin.swift": {
-        # A share sheet closed without saving or stopping takes back what `present` saved: a share
-        # it created is deleted, people it added who have not accepted are removed.
-        "discardCancelled": ["deleting: [prepared.share.recordID]", "removeParticipant(", ".pending"],
+        # A sheet closed as `cancelled` may still have sent an invitation link (copied, sent by
+        # Messages): nothing `present` saved is taken back, and Dart is told to refresh whatever
+        # the outcome.
+        "present": ["signalShares()"],
     },
     "MeetingTranscription.swift": {
         # A route change (headphones, Bluetooth) restarts the microphone with the new input; only
@@ -258,7 +259,11 @@ FORBIDDEN = {
     # Silent pushes need no permission; the user is never asked for notifications here.
     "PamnotSyncBackground.swift": ["requestAuthorization"],
     # No public link, no read-only public access, no address book access.
-    "PamnotSharePlugin.swift": ["CNContactStore", ".allowPublic", "publicPermission = .read"],
+    # A cancelled sheet deletes no share and removes no participant (an invitation may be out).
+    "PamnotSharePlugin.swift": [
+        "CNContactStore", ".allowPublic", "publicPermission = .read",
+        "discardCancelled", "removeParticipant(",
+    ],
     "PamnotShareSupport.swift": ["CNContactStore", ".allowPublic", "publicPermission = .read"],
     # FlutterSceneDelegate does not implement the acceptance method: there is no super to call.
     "SceneDelegate.swift": ["super.windowScene("],
