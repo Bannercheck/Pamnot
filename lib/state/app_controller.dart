@@ -217,11 +217,12 @@ class AppController extends ChangeNotifier {
       }
     }
 
-    T? tryParse<T>(Map<String, Object?> j, T Function(Map<String, Object?>) f) {
+    T? tryParse<T>(Map<String, Object?> j, T Function(Map<String, Object?>) f, String doc) {
       try {
         return f(j);
       } catch (e) {
-        debugPrint('Skipped a damaged item: $e');
+        // The error text can quote the item: only the document key and type.
+        debugPrint('Skipped a damaged item in $doc: ${e.runtimeType}');
         return null;
       }
     }
@@ -232,26 +233,29 @@ class AppController extends ChangeNotifier {
       } catch (_) {}
     }
     final noteJson = items(1);
-    _notes = [for (final j in noteJson) ?tryParse(j, Note.fromJson)];
-    _tasks = [for (final j in items(2)) ?tryParse(j, TaskItem.fromJson)];
-    _reminders = [for (final j in items(3)) ?tryParse(j, Reminder.fromJson)];
-    _habits = [for (final j in items(4)) ?tryParse(j, Habit.fromJson)];
+    _notes = [for (final j in noteJson) ?tryParse(j, Note.fromJson, 'notes')];
+    _tasks = [for (final j in items(2)) ?tryParse(j, TaskItem.fromJson, 'tasks')];
+    _reminders = [for (final j in items(3)) ?tryParse(j, Reminder.fromJson, 'reminders')];
+    _habits = [for (final j in items(4)) ?tryParse(j, Habit.fromJson, 'habits')];
     final repaired = <Slice>{};
     final seenListIds = <String>{};
     _lists = [
       for (final j in items(6))
-        if (tryParse(j, TaskList.fromJson) case final l? when l.id.isNotEmpty && seenListIds.add(l.id)) l,
+        if (tryParse(j, TaskList.fromJson, 'lists') case final l? when l.id.isNotEmpty && seenListIds.add(l.id)) l,
     ];
+    // An unreadable lists document is never written over and moves no
+    // task: the tasks keep their lists for when it can be read again.
+    final listsUnreadable = unreadable.contains(6);
     if (_lists.isEmpty) {
       // First start, an install from before lists existed, or a document
       // with nothing usable in it. Written once; afterwards the saved
       // document is the truth.
       _lists = TaskList.defaults(tr: isTurkish);
-      repaired.add(Slice.lists);
+      if (!listsUnreadable) repaired.add(Slice.lists);
     }
     _sortLists();
     final listIds = {for (final l in _lists) l.id};
-    for (var i = 0; i < _tasks.length; i++) {
+    for (var i = 0; i < _tasks.length && !listsUnreadable; i++) {
       if (!listIds.contains(_tasks[i].listId)) {
         _tasks[i] = _tasks[i].copyWith(listId: _lists.first.id);
         repaired.add(Slice.tasks);
@@ -264,12 +268,12 @@ class AppController extends ChangeNotifier {
             if (e.key is String && e.value is int) e.key as String: e.value as int,
         };
       } catch (e) {
-        debugPrint('Unreadable motivation picks: $e');
+        debugPrint('Unreadable document $_motivationKey: ${e.runtimeType}');
       }
     }
     _inkPending.addAll([for (final j in noteJson) if (j['hasInk'] == true) j['id']! as String]);
     if (_settings.keepVoiceLog) {
-      _voiceLog = [for (final j in items(5)) ?tryParse(j, VoiceLogEntry.fromJson)].take(voiceLogLimit).toList();
+      _voiceLog = [for (final j in items(5)) ?tryParse(j, VoiceLogEntry.fromJson, _voiceLogKey)].take(voiceLogLimit).toList();
     } else if (raw[5] != null) {
       // Left behind when the switch was turned off; it must not come back.
       _voiceLogDirty = true;
@@ -386,6 +390,8 @@ class AppController extends ChangeNotifier {
       }
       if (motivation) await store.write(_motivationKey, jsonEncode(_motivationPicks));
       for (final s in dirty) {
+        // Kept as it is on disk (see load).
+        if (s == Slice.lists && _unreadable.contains(Slice.lists)) continue;
         await store.write(s.name, _encode(s));
       }
       for (final id in inkIds) {

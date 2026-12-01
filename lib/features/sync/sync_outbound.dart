@@ -122,11 +122,23 @@ class SyncOutbox {
   /// read) out of every scan, where their empty slice would read as
   /// deletions, and has the index forget them once, so a later launch does
   /// not take them for deletions either. iCloud keeps them.
+  ///
+  /// Unreadable lists are different: their document is never written over,
+  /// so every launch finds it unreadable again. Lists and tasks (whose
+  /// lists are not known here) are left out of the scans and the index
+  /// keeps them.
   void skipUnreadable(Set<Slice> slices) {
-    excluded = {for (final s in slices) ?sliceTypes[s]};
-    if (excluded.isEmpty || _unreadableForgotten) return;
+    final forget = {
+      for (final s in slices)
+        if (s != Slice.lists) ?sliceTypes[s],
+    };
+    excluded = {
+      ...forget,
+      if (slices.contains(Slice.lists)) ...{RecordType.list, RecordType.task},
+    };
+    if (forget.isEmpty || _unreadableForgotten) return;
     _unreadableForgotten = true;
-    index.forgetTypes(excluded);
+    index.forgetTypes(forget);
     unawaited(saveIndex(index));
   }
 
@@ -142,12 +154,18 @@ class SyncOutbox {
   /// take; they are for the caller to retry.
   Future<Set<String>> send({Iterable<String> extra = const []}) async {
     final keys = {..._queued, ...extra};
+    // Records of a type left out of the scans wait (in the retry set).
+    final held = {
+      for (final k in keys)
+        if (excluded.contains(splitRecordKey(k)?.type)) k,
+    };
+    keys.removeAll(held);
     final moves = Map.of(_moves);
     final again = Map.of(_retombstone);
     _queued.clear();
     _moves.clear();
     _retombstone.clear();
-    if (keys.isEmpty && moves.isEmpty && again.isEmpty) return {};
+    if (keys.isEmpty && moves.isEmpty && again.isEmpty) return held;
 
     final types = {for (final k in keys) ?splitRecordKey(k)?.type};
     final snap = snapshotAll(app, meetings, types);
@@ -157,7 +175,7 @@ class SyncOutbox {
       if (r != null) out.add((key, r));
     }
 
-    final failed = <String>{};
+    final failed = <String>{...held};
     for (var i = 0; i < out.length; i += batchSize) {
       final chunk = out.sublist(i, i + batchSize > out.length ? out.length : i + batchSize);
       try {
