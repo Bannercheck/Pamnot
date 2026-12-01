@@ -2,15 +2,18 @@ import CloudKit
 import Foundation
 import os
 
-/// Two-way iCloud sync of the private database (design §5) with `CKSyncEngine`, for
-/// `PamnotSyncPlugin`. Dart owns the data: records it pushes wait in the store's outbox until
-/// iCloud has them, and what iCloud sends waits in the inbox until Dart acknowledges it.
+/// Two-way iCloud sync (design §5) with `CKSyncEngine`, for `PamnotSyncPlugin`: one engine for
+/// the private database and one, with the same delegate code, for the shared database (lists
+/// other people shared with this user, zones `shared:<owner>:list-<id>`). Dart owns the data:
+/// records it pushes wait in the store's outbox until iCloud has them, and what iCloud sends
+/// waits in the inbox until Dart acknowledges it.
 ///
 /// An actor, so engine events and channel calls never run at the same time. `start`, `syncNow`,
 /// `setEnabled`, `deleteCloudData` and `reset` also wait for each other (one at a time).
 /// Logs carry only record keys, counts and error codes.
-/// The engine's events are handled in `PamnotSyncEngineEvents.swift`; the members it uses are
-/// internal rather than private for that reason only.
+/// The engine's events are handled in `PamnotSyncEngineEvents.swift` and the sharing calls in
+/// `PamnotSyncEngineSharing.swift`; the members they use are internal rather than private for
+/// that reason only.
 actor PamnotSyncEngine: CKSyncEngineDelegate {
   static let shared = PamnotSyncEngine()
 
@@ -27,8 +30,11 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
   let store = PamnotSyncStore()
   let log = Logger(subsystem: "app.pamnot", category: "sync")
   /// Created on first use: a missing iCloud entitlement must not stop the app from launching.
-  private lazy var container = CKContainer(identifier: "iCloud.app.pamnot")
+  lazy var container = CKContainer(identifier: "iCloud.app.pamnot")
   var engine: CKSyncEngine?
+  /// The shared database's engine; runs exactly when [engine] does. No zone is ever created in
+  /// the shared database: its zones belong to the people who shared them.
+  var sharedEngine: CKSyncEngine?
   /// Set by an account change: nothing is sent until Dart calls `reset` or `start`. Kept on disk
   /// so a background run after a relaunch does not send either.
   var sendingPaused = false {
@@ -68,38 +74,45 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
 
   func status() -> Status {
     Status(
-      account: account, me: me, pending: engine?.state.pendingRecordZoneChanges.count ?? 0,
+      account: account, me: me,
+      pending: (engine?.state.pendingRecordZoneChanges.count ?? 0)
+        + (sharedEngine?.state.pendingRecordZoneChanges.count ?? 0),
       lastSync: lastSync, error: lastError)
   }
 
-  /// Queues [wires] to save; a zone not yet known to exist is created first.
+  /// Queues [wires] to save; a private zone not yet known to exist is created first. Records of
+  /// `shared:` zones go to the shared database's engine.
   func push(_ wires: [SyncWire]) throws {
     let engine = try runningEngine()
+    let own = wires.filter { !$0.ref.isShared }
+    let shared = wires.filter(\.ref.isShared)
+    let sharedEngine = shared.isEmpty ? nil : try runningSharedEngine()
     for wire in wires { try store.saveOutbox(wire) }
-    queueZones(Set(wires.map(\.ref.zone)), engine: engine)
-    engine.state.add(pendingRecordZoneChanges: wires.map { .saveRecord($0.ref.recordID) })
+    queueZones(Set(own.map(\.ref.zone)), engine: engine)
+    engine.state.add(pendingRecordZoneChanges: own.map { .saveRecord($0.ref.recordID) })
+    sharedEngine?.state.add(pendingRecordZoneChanges: shared.map { .saveRecord($0.ref.recordID) })
   }
 
-  /// Deletes records for good (no tombstone).
+  /// Deletes records for good (no tombstone), each in its own database.
   func erase(_ refs: [SyncRef]) throws {
     let engine = try runningEngine()
-    let ids = refs.map(\.recordID)
-    ids.forEach(store.removeOutbox(for:))
-    engine.state.remove(pendingRecordZoneChanges: ids.map { .saveRecord($0) })
-    engine.state.add(pendingRecordZoneChanges: ids.map { .deleteRecord($0) })
+    let shared = refs.filter(\.isShared)
+    let sharedEngine = shared.isEmpty ? nil : try runningSharedEngine()
+    for (target, group) in [(engine, refs.filter { !$0.isShared }), (sharedEngine, shared)] {
+      guard let target, !group.isEmpty else { continue }
+      let ids = group.map(\.recordID)
+      ids.forEach(store.removeOutbox(for:))
+      target.state.remove(pendingRecordZoneChanges: ids.map { .saveRecord($0) })
+      target.state.add(pendingRecordZoneChanges: ids.map { .deleteRecord($0) })
+    }
   }
 
-  /// Deletes whole zones and everything still waiting to be sent into them.
+  /// Deletes whole zones of the private database and everything still waiting to be sent into
+  /// them. (A shared zone is left through `leaveSharedZone`.)
   func eraseZones(_ zones: [String]) throws {
     let engine = try runningEngine()
     let names = Set(zones)
-    let stale = engine.state.pendingRecordZoneChanges.filter { change in
-      switch change {
-      case .saveRecord(let id), .deleteRecord(let id): return names.contains(id.zoneID.zoneName)
-      @unknown default: return false
-      }
-    }
-    engine.state.remove(pendingRecordZoneChanges: stale)
+    dropPending(inZones: names, engine: engine)
     store.removeOutbox(inZones: names)
     try? store.saveKnownZones(store.knownZones().subtracting(names))
     engine.state.add(pendingDatabaseChanges: names.map { .deleteZone(SyncZone.id($0)) })
@@ -163,6 +176,7 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
     flushUndelivered()
     do {
       try await work(engine)
+      if let sharedEngine { try await work(sharedEngine) }
       return true
     } catch {
       if !(error is CancellationError), (error as? CKError)?.code != .operationCancelled { note(error) }
@@ -172,6 +186,7 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
 
   private func cancelOperations() async {
     await engine?.cancelOperations()
+    await sharedEngine?.cancelOperations()
   }
 
   /// Deletes every Pamnot zone of the private database, then the local sync files.
@@ -189,7 +204,7 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
 
   // MARK: - Operations (run one at a time)
 
-  private func exclusive<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
+  func exclusive<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
     let previous = lastOperation
     let task = Task<T, Error> {
       await previous?.value
@@ -219,10 +234,13 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
     guard engine == nil else { return }
     do {
       try store.prepare()
-      let configuration = CKSyncEngine.Configuration(
-        database: container.privateCloudDatabase, stateSerialization: store.loadState(), delegate: self)
-      engine = CKSyncEngine(configuration)
-      log.info("sync engine started")
+      engine = CKSyncEngine(CKSyncEngine.Configuration(
+        database: container.privateCloudDatabase, stateSerialization: store.loadState(shared: false),
+        delegate: self))
+      sharedEngine = CKSyncEngine(CKSyncEngine.Configuration(
+        database: container.sharedCloudDatabase, stateSerialization: store.loadState(shared: true),
+        delegate: self))
+      log.info("sync engines started")
     } catch {
       lastError = "failed"
       log.error("sync engine could not prepare its files")
@@ -237,6 +255,10 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
     do {
       try await engine.fetchChanges()
       try await engine.sendChanges()
+      if let sharedEngine {
+        try await sharedEngine.fetchChanges()
+        try await sharedEngine.sendChanges()
+      }
     } catch {
       note(error)
       throw Failure.failed
@@ -277,13 +299,15 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
   }
 
   private func releaseEngine() async {
-    guard let running = engine else { return }
+    let running = [engine, sharedEngine].compactMap { $0 }
+    guard !running.isEmpty else { return }
     engine = nil
-    await running.cancelOperations()
-    log.info("sync engine stopped")
+    sharedEngine = nil
+    for stopped in running { await stopped.cancelOperations() }
+    log.info("sync engines stopped")
   }
 
-  private func refreshAccount() async {
+  func refreshAccount() async {
     do {
       let status = try await container.accountStatus()
       let names: [CKAccountStatus: String] = [.available: "available", .noAccount: "noAccount", .restricted: "restricted"]
@@ -301,6 +325,12 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
     guard account == "available" else { throw Failure.noAccount }
     guard let engine else { throw Failure.notRunning }
     return engine
+  }
+
+  private func runningSharedEngine() throws -> CKSyncEngine {
+    guard account == "available" else { throw Failure.noAccount }
+    guard let sharedEngine else { throw Failure.notRunning }
+    return sharedEngine
   }
 
   /// Adds a `saveZone` for each of [zones] not known to exist and not already waiting.

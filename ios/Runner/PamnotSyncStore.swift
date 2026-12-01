@@ -5,7 +5,8 @@ import Foundation
 /// The sync engine's files (design §5.7), in `Application Support/pamnot-sync/`: excluded from
 /// backups and readable after the first unlock, so a silent push can be handled while locked.
 ///
-/// - `state-private.json`: the engine's `CKSyncEngine.State.Serialization`.
+/// - `state-private.json`, `state-shared.json`: each engine's `CKSyncEngine.State.Serialization`
+///   (the private database's and the shared database's).
 /// - `outbox/<sha256>.json`: a record waiting to be sent, in the wire form; `.ink` is a copy of
 ///   its ink and `.payload` its payload when that goes as an asset.
 /// - `sysfields/<sha256>`: the record's CloudKit system fields (its change tag).
@@ -14,13 +15,15 @@ import Foundation
 /// - `background.json`: whether sync is on and whether sending waits for an account decision,
 ///   for the background paths that run without Dart (`PamnotSyncBackground`).
 ///
-/// Files are named after the SHA-256 of `<zone>/<recordName>`, never after user text. Only
+/// Files are named after the SHA-256 of `<zone>/<recordName>` (`<zone>` as `SyncZone.name(of:)`
+/// gives it), never after user text. Only
 /// `outbox/` and `inbox/` hold user text. Incoming ink is copied to `Caches/pamnot-sync/in/`.
 /// Not thread-safe: only `PamnotSyncEngine` (an actor) uses it.
 final class PamnotSyncStore {
   enum Failure: Error { case unreadable }
 
-  private static let stateFile = "state-private.json"
+  private static let privateStateFile = "state-private.json"
+  private static let sharedStateFile = "state-shared.json"
   private static let zonesFile = "zones.json"
   private static let backgroundFile = "background.json"
   private static let inboxDigits = 20
@@ -53,15 +56,19 @@ final class PamnotSyncStore {
 
   // MARK: - Engine state
 
-  func loadState() -> CKSyncEngine.State.Serialization? {
-    guard (try? prepare()) != nil, let data = try? Data(contentsOf: base.appendingPathComponent(Self.stateFile))
+  func loadState(shared: Bool) -> CKSyncEngine.State.Serialization? {
+    guard (try? prepare()) != nil, let data = try? Data(contentsOf: stateURL(shared: shared))
     else { return nil }
     return try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: data)
   }
 
-  func saveState(_ state: CKSyncEngine.State.Serialization) throws {
+  func saveState(_ state: CKSyncEngine.State.Serialization, shared: Bool) throws {
     try prepare()
-    try write(JSONEncoder().encode(state), to: base.appendingPathComponent(Self.stateFile))
+    try write(JSONEncoder().encode(state), to: stateURL(shared: shared))
+  }
+
+  private func stateURL(shared: Bool) -> URL {
+    base.appendingPathComponent(shared ? Self.sharedStateFile : Self.privateStateFile)
   }
 
   func knownZones() -> Set<String> {
@@ -316,7 +323,7 @@ final class PamnotSyncStore {
   }
 
   private static func fileName(_ recordID: CKRecord.ID) -> String {
-    let digest = SHA256.hash(data: Data("\(recordID.zoneID.zoneName)/\(recordID.recordName)".utf8))
+    let digest = SHA256.hash(data: Data("\(SyncZone.name(of: recordID.zoneID))/\(recordID.recordName)".utf8))
     return digest.map { String(format: "%02x", $0) }.joined()
   }
 }

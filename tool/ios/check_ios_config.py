@@ -151,6 +151,8 @@ def check_info_plist():
     if info.get("FlutterDeepLinkingEnabled") is not False:
         fail("Info.plist: FlutterDeepLinkingEnabled must be false (otherwise pamnot://ses opens "
              "a second HomeShell)")
+    if info.get("CKSharingSupported") is not True:
+        fail("Info.plist: CKSharingSupported must be true (share invitations open in the app)")
     if info.get("ITSAppUsesNonExemptEncryption") is not False:
         fail("Info.plist: ITSAppUsesNonExemptEncryption must be false")
     for key in INFO_KEYS:
@@ -428,7 +430,8 @@ def check_intents(tables):
 
 # Bridges AppDelegate registers on the UI engine only, after the background-engine callback.
 UI_ENGINE_BRIDGES = ("PamnotLaunchBridge", "PamnotAccessibilityBridge", "PamnotAlarmPlugin",
-                     "PamnotPipPlugin", "PamnotMeetingPlugin", "PamnotSyncPlugin")
+                     "PamnotPipPlugin", "PamnotMeetingPlugin", "PamnotSyncPlugin",
+                     "PamnotSharePlugin")
 
 
 def check_app_delegate():
