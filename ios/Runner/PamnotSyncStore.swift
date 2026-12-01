@@ -117,11 +117,17 @@ final class PamnotSyncStore {
     }
   }
 
+  /// Whether the outbox entry of [record] is the version [record] carries; nil when nothing
+  /// waits to be sent for it.
+  func outboxHolds(_ record: CKRecord) -> Bool? {
+    guard let entry = outboxEntry(for: record.recordID) else { return nil }
+    guard let version = SyncRecordCodec.version(of: record) else { return false }
+    return version.updatedAt == entry.wire.updatedAt && version.deleted == entry.wire.deleted
+  }
+
   /// Drops the outbox entry of a record iCloud got, unless Dart pushed a newer version meanwhile.
   func removeOutbox(sentAs record: CKRecord) {
-    guard let entry = outboxEntry(for: record.recordID), let version = SyncRecordCodec.version(of: record),
-      version.updatedAt == entry.wire.updatedAt, version.deleted == entry.wire.deleted
-    else { return }
+    guard outboxHolds(record) == true else { return }
     removeOutbox(for: record.recordID)
   }
 

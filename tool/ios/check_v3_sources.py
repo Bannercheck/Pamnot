@@ -44,6 +44,7 @@ V3_SWIFT = [
     "PamnotSyncEngine.swift",
     "PamnotSyncStore.swift",
     "PamnotSyncRecords.swift",
+    "PamnotSyncEngineEvents.swift",
 ]
 
 # File name -> strings that must appear (after comments are removed).
@@ -83,20 +84,31 @@ REQUIRED = {
     # iCloud sync (design §5): CKSyncEngine on the private database of iCloud.app.pamnot.
     "PamnotSyncEngine.swift": [
         "CKSyncEngineDelegate",
+        "stateSerialization",
+        '"iCloud.app.pamnot"',
+        "privateCloudDatabase",
+        # A batch the inbox could not take stays in memory and is tried again; its side effects
+        # (system fields, outbox) wait until Dart has it.
+        "private var undelivered",
+        "func deliver(_ batch: [String: Any], then commit:",
+    ],
+    # The engine's events (split out to keep each file under 400 lines).
+    "PamnotSyncEngineEvents.swift": [
+        "extension PamnotSyncEngine",
         "func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async",
         "nextRecordZoneChangeBatch",
-        "stateSerialization",
         "serverRecordChanged",
         "zoneNotFound",
         "accountChange",
-        '"iCloud.app.pamnot"',
-        "privateCloudDatabase",
+        # A fetched record with a local version waiting to be sent goes to Dart as a conflict.
+        "store.outboxHolds(",
     ],
     # The sync files stay on this device, out of backups, readable after the first unlock.
     "PamnotSyncStore.swift": [
         "completeUntilFirstUserAuthentication",
         "isExcludedFromBackup",
         "encodeSystemFields",
+        "func outboxHolds(_ record: CKRecord) -> Bool?",
     ],
     # The channel and its eleven methods; asset paths are resolved before they are checked.
     "PamnotSyncPlugin.swift": [
@@ -114,6 +126,21 @@ REQUIRED = {
         '"reset"',
         "resolvingSymlinksInPath",
     ],
+}
+
+# File name -> {function name: strings its body must contain}.
+REQUIRED_IN_FUNCTION = {
+    "PamnotSyncEngine.swift": {
+        # A successful sync or account check clears an old error.
+        "fetchAndSend": ["lastError = nil"],
+        "refreshAccount": ["lastError ="],
+    },
+    "PamnotSyncEngineEvents.swift": {
+        # A record pushed again while it was being sent is not reported as sent; it is queued.
+        "handleSent": ["retry.append(.saveRecord(record.recordID))", "then:"],
+        # Fetched system fields are stored only after the batch reached the inbox.
+        "handleFetched": ["then:"],
+    },
 }
 
 # File name -> strings that must not appear (after comments are removed).
@@ -197,13 +224,44 @@ def check_swift_file(name):
     for needle in REQUIRED.get(name, ()):
         if needle not in code:
             fail(f"{name}: {needle!r} missing")
+    check_function_bodies(name, code)
     for needle in FORBIDDEN.get(name, ()):
         if needle in code:
             fail(f"{name}: {needle!r} must not be used")
 
 
+def function_body(code, name):
+    match = re.search(r"\bfunc\s+" + re.escape(name) + r"\b[^{]*\{", code)
+    if not match:
+        return None
+    depth, start = 1, match.end()
+    for index in range(start, len(code)):
+        if code[index] == "{":
+            depth += 1
+        elif code[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return code[start:index]
+    return None
+
+
+def check_function_bodies(name, code):
+    for function, needles in REQUIRED_IN_FUNCTION.get(name, {}).items():
+        body = function_body(code, function)
+        if body is None:
+            fail(f"{name}: func {function} missing")
+            continue
+        for needle in needles:
+            if needle not in body:
+                fail(f"{name}: func {function} must contain {needle!r}")
+
+
 def check_tables():
-    for table_name, table in (("REQUIRED", REQUIRED), ("FORBIDDEN", FORBIDDEN)):
+    for table_name, table in (
+        ("REQUIRED", REQUIRED),
+        ("REQUIRED_IN_FUNCTION", REQUIRED_IN_FUNCTION),
+        ("FORBIDDEN", FORBIDDEN),
+    ):
         for name in table:
             if name not in V3_SWIFT:
                 fail(f"{table_name}: {name} is not listed in V3_SWIFT")

@@ -5,7 +5,7 @@
 # tool/ios/add_voice_files.rb and tool/ios/add_v2_files.rb stay as they are.
 require 'xcodeproj'
 
-V3_SOURCES = %w[PamnotMeetingPlugin.swift MeetingTranscription.swift MeetingListenIntent.swift PamnotSyncPlugin.swift PamnotSyncEngine.swift PamnotSyncStore.swift PamnotSyncRecords.swift].freeze
+V3_SOURCES = %w[PamnotMeetingPlugin.swift MeetingTranscription.swift MeetingListenIntent.swift PamnotSyncPlugin.swift PamnotSyncEngine.swift PamnotSyncStore.swift PamnotSyncRecords.swift PamnotSyncEngineEvents.swift].freeze
 
 project = Xcodeproj::Project.open(ARGV.fetch(0))
 target  = project.targets.find { |t| t.name == 'Runner' } or abort 'Runner target missing'
