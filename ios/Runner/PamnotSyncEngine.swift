@@ -10,10 +10,9 @@ import os
 ///
 /// An actor, so engine events and channel calls never run at the same time. `start`, `syncNow`,
 /// `setEnabled`, `deleteCloudData` and `reset` also wait for each other (one at a time).
-/// Logs carry only record keys, counts and error codes.
-/// The engine's events are handled in `PamnotSyncEngineEvents.swift` and the sharing calls in
-/// `PamnotSyncEngineSharing.swift`; the members they use are internal rather than private for
-/// that reason only.
+/// Logs carry only record keys, counts and error codes. The engine's events are handled in
+/// `PamnotSyncEngineEvents.swift` and the sharing calls in `PamnotSyncEngineSharing.swift`; the
+/// members they use are internal rather than private for that reason only.
 actor PamnotSyncEngine: CKSyncEngineDelegate {
   static let shared = PamnotSyncEngine()
 
@@ -255,6 +254,7 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
       return
     }
     guard engine == nil else { return }
+    fetchingEngines.removeAll()  // Fetches of earlier engines do not run in these.
     do {
       try store.prepare()
       engine = CKSyncEngine(CKSyncEngine.Configuration(

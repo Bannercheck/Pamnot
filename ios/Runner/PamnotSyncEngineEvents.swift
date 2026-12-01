@@ -15,6 +15,8 @@ extension PamnotSyncEngine {
         log.error("sync state write failed")
       }
     case .accountChange(let change):
+      // A fetch the change cut short ends no `didFetchChanges`.
+      fetchingEngines.remove(ObjectIdentifier(syncEngine))
       // Both engines see the same change; the private one reports it.
       if !shared { handleAccountChange(change) }
     case .fetchedDatabaseChanges(let changes):
@@ -31,6 +33,11 @@ extension PamnotSyncEngine {
       if let failure = sent.failedZoneSaves.first { note(failure.error) }
     case .sentRecordZoneChanges(let sent):
       handleSent(sent, syncEngine: syncEngine)
+    case .didFetchRecordZoneChanges(let fetched):
+      // An error that ends the whole fetch may end no `didFetchChanges`: it is not running any more.
+      if let error = fetched.error, let code = (error as Error as? CKError)?.code, endsFetch(code) {
+        fetchingEngines.remove(ObjectIdentifier(syncEngine))
+      }
     case .willFetchChanges:
       fetchingEngines.insert(ObjectIdentifier(syncEngine))
     case .didFetchChanges:
@@ -213,6 +220,8 @@ extension PamnotSyncEngine {
       default:
         // Dart keeps the record changed and pushes it again later.
         note(failure.error)
+        // The same failure ends a fetch of this engine that may end no `didFetchChanges`.
+        if endsFetch(failure.error.code) { fetchingEngines.remove(ObjectIdentifier(syncEngine)) }
         let code = failure.error.code == .quotaExceeded ? "quota" : "failed"
         failed.append(["key": SyncRef(recordID: recordID)?.key ?? "", "code": code])
       }
@@ -291,6 +300,18 @@ extension PamnotSyncEngine {
   /// Lets the engine create the held zones again (Dart turned sync on).
   func releaseHeldZones() {
     if (try? store.saveHeldZones([])) == nil { log.error("sync held zones not cleared") }
+  }
+
+  /// Whether an error of [code] stops the engine's whole fetch (network or account), not only one
+  /// zone or record.
+  func endsFetch(_ code: CKError.Code) -> Bool {
+    switch code {
+    case .networkFailure, .networkUnavailable, .serviceUnavailable, .requestRateLimited,
+      .notAuthenticated, .accountTemporarilyUnavailable:
+      return true
+    default:
+      return false
+    }
   }
 
   /// Keeps [error] as the status's error and logs its code (no user text).

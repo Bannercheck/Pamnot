@@ -221,11 +221,17 @@ REQUIRED_IN_FUNCTION = {
         "push": ["store.heldZones()"],
         "setEnabled": ["releaseHeldZones()"],
         "releaseEngine": ["fetchedEngines.removeAll()", "fetchingEngines.removeAll()"],
+        # Engines opened afresh start with no fetch running (third final fix wave F4).
+        "openEngine": ["fetchingEngines.removeAll()"],
         "refreshAccount": ["lastError ="],
     },
     "PamnotSyncEngineEvents.swift": {
         # A record pushed again while it was being sent is not reported as sent; it is queued.
         "handleSent": [
+            # A send that failed for a reason that also ends a fetch (network, account) clears
+            # the engine's running fetch (third final fix wave F4).
+            "endsFetch(",
+            "fetchingEngines.remove(ObjectIdentifier(syncEngine))",
             "retry.append(.saveRecord(record.recordID))",
             "then:",
             # A delete that failed for a reason other than the record or zone being gone already is
@@ -393,6 +399,52 @@ def check_function_bodies(name, code):
                 fail(f"{name}: func {function} must contain {needle!r}")
 
 
+# Cases of PamnotSyncEngineEvents.handleEvent whose body must clear the engine's running fetch:
+# a fetch cut short by an error or an account change ends no `didFetchChanges` (third final fix
+# wave F4). Each is checked between its `case` and the next one.
+FETCH_ENDING_CASES = (
+    "case .accountChange(let change):",
+    "case .didFetchRecordZoneChanges(let fetched):",
+)
+FETCH_ENDING_CODES = (
+    ".networkFailure",
+    ".networkUnavailable",
+    ".serviceUnavailable",
+    ".requestRateLimited",
+    ".notAuthenticated",
+    ".accountTemporarilyUnavailable",
+)
+
+
+def check_fetch_ending():
+    name = "PamnotSyncEngineEvents.swift"
+    try:
+        code = strip_swift_comments((RUNNER / name).read_text(encoding="utf-8"))
+    except (FileNotFoundError, UnicodeDecodeError):
+        return  # Reported by check_swift_file.
+    body = function_body(code, "handleEvent") or ""
+    for case in FETCH_ENDING_CASES:
+        start = body.find(case)
+        if start == -1:
+            fail(f"{name}: handleEvent must handle {case!r}")
+            continue
+        end = body.find("case .", start + len(case))
+        segment = body[start:end if end != -1 else len(body)]
+        if "fetchingEngines.remove(ObjectIdentifier(syncEngine))" not in segment:
+            fail(f"{name}: {case!r} must remove the engine from fetchingEngines")
+    if "fetched.error" not in body or "endsFetch(" not in body:
+        fail(f"{name}: a zone fetch error that ends the fetch must be checked with endsFetch(")
+    helper = function_body(code, "endsFetch")
+    if helper is None or "-> Bool" not in code[code.find("func endsFetch"):code.find("func endsFetch") + 80]:
+        fail(f"{name}: func endsFetch(_ code: CKError.Code) -> Bool missing")
+    else:
+        for error_code in FETCH_ENDING_CODES:
+            if error_code not in helper:
+                fail(f"{name}: endsFetch must treat {error_code} as the end of a fetch")
+        if "default:" not in helper:
+            fail(f"{name}: endsFetch must end its switch with default:")
+
+
 def check_tables():
     for table_name, table in (
         ("REQUIRED", REQUIRED),
@@ -462,6 +514,7 @@ def main():
     for name in V3_SWIFT:
         check_swift_file(name)
     check_tables()
+    check_fetch_ending()
     check_entitlements()
     check_app_delegate()
     check_dart_logging()
