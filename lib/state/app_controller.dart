@@ -13,6 +13,7 @@ import '../core/spoken/spoken_task.dart';
 import '../data/store.dart';
 import '../features/sharing/task_policy.dart';
 import '../features/sync/remote_batch.dart';
+import '../features/sync/zone_ref.dart';
 import '../l10n/strings.dart';
 import '../models/habit.dart';
 import '../models/ink.dart';
@@ -1018,14 +1019,27 @@ class AppController extends ChangeNotifier {
     _changed({Slice.lists});
   }
 
-  /// The last list is not deleted (null). Otherwise its tasks move to the
-  /// first remaining list; returns the deleted list and the moved task ids
-  /// for [restoreList].
-  ({TaskList list, List<String> movedTaskIds})? deleteList(String id) {
+  /// Where the tasks of list [id] go when it is deleted: the first other
+  /// list nobody else sees, so deleting a list never shares its tasks.
+  /// [isShared] tells whether a list of this user is shared; a received
+  /// shared list always is. Null when every other list is shared.
+  TaskList? deleteTarget(String id, {bool Function(String listId)? isShared}) {
+    for (final l in _lists) {
+      if (l.id == id || ZoneRef.isSharedListId(l.id) || (isShared?.call(l.id) ?? false)) continue;
+      return l;
+    }
+    return null;
+  }
+
+  /// The last list is not deleted (null), nor one whose tasks have no
+  /// [deleteTarget]. Otherwise its tasks move to that list; returns the
+  /// deleted list and the moved task ids for [restoreList].
+  ({TaskList list, List<String> movedTaskIds})? deleteList(String id, {bool Function(String listId)? isShared}) {
     final i = _lists.indexWhere((x) => x.id == id);
     if (i < 0 || _lists.length < 2) return null;
+    final target = deleteTarget(id, isShared: isShared)?.id;
+    if (target == null) return null;
     final list = _lists.removeAt(i);
-    final target = _lists.first.id;
     final moved = <String>[];
     for (var j = 0; j < _tasks.length; j++) {
       if (_tasks[j].listId == id) {

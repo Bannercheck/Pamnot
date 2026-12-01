@@ -71,8 +71,10 @@ class _ListEditorState extends State<_ListEditor> {
     final s = S.of(context);
     final c = Theme.of(context).colorScheme;
     final m = ScaffoldMessenger.of(context);
+    final isShared = Features.of(context).shares.isShared;
     final list = _app.listById(widget.list!.id);
-    final target = _app.lists.firstWhere((l) => l.id != list.id);
+    final target = _app.deleteTarget(list.id, isShared: isShared);
+    if (target == null) return;
     final n = _app.tasks.where((t) => t.listId == list.id).length;
     final ok = await showDialog<bool>(
       context: context,
@@ -90,7 +92,7 @@ class _ListEditorState extends State<_ListEditor> {
       ),
     );
     if (ok != true || !mounted) return;
-    final r = _app.deleteList(list.id);
+    final r = _app.deleteList(list.id, isShared: isShared);
     if (r == null) return;
     Navigator.pop(context);
     showUndoSnack(m, s.listDeleted, () => _app.restoreList(r.list, r.movedTaskIds), s.undo);
@@ -124,7 +126,8 @@ class _ListEditorState extends State<_ListEditor> {
     final s = S.of(context);
     final t = Theme.of(context);
     final c = t.colorScheme;
-    final canDelete = _app.lists.length > 1;
+    final canDelete =
+        !_isNew && _app.deleteTarget(widget.list!.id, isShared: Features.of(context).shares.isShared) != null;
     final info = _isNew ? null : Features.of(context).shares.infoFor(widget.list!.id);
     final danger = TextButton.styleFrom(foregroundColor: c.error, minimumSize: const Size(44, 44));
     return Padding(

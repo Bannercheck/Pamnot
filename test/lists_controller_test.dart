@@ -190,6 +190,29 @@ void main() {
     expect(c.tasks.firstWhere((t) => t.id == other.id).listId, 'school');
   });
 
+  test('F2 (beşinci dalga): silinen listenin görevleri paylaşılmayan ilk listeye gider', () async {
+    final c = await seeded();
+    final t1 = task(c, 'okul 1', listId: 'school');
+    bool shared(String id) => id == TaskList.personalId || id == 'work';
+    expect(c.deleteTarget('school', isShared: shared)!.id, 'shopping');
+    final r = c.deleteList('school', isShared: shared)!;
+    expect(r.movedTaskIds, [t1.id]);
+    expect(c.tasks.firstWhere((t) => t.id == t1.id).listId, 'shopping');
+  });
+
+  test('F2 (beşinci dalga): başka bir liste paylaşılmamışsa liste silinmez (null), görevler yerinde kalır', () async {
+    final c = await seeded();
+    for (final id in ['school', 'shopping', 'home']) {
+      expect(c.deleteList(id), isNotNull);
+    }
+    final t1 = task(c, 'iş', listId: 'work');
+    bool shared(String id) => id == TaskList.personalId;
+    expect(c.deleteTarget('work', isShared: shared), isNull);
+    expect(c.deleteList('work', isShared: shared), isNull);
+    expect([for (final l in c.lists) l.id], [TaskList.personalId, 'work']);
+    expect(c.tasks.firstWhere((t) => t.id == t1.id).listId, 'work');
+  });
+
   test('RF2: son liste silinemez (null döner, liste durur)', () async {
     final c = await seeded();
     for (final id in ['work', 'school', 'shopping', 'home']) {

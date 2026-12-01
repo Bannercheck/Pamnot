@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:pamnot/features/sync/remote_batch.dart';
 import 'package:pamnot/models/task_list.dart';
 
 import 'support/matrix_harness.dart';
@@ -69,6 +70,24 @@ void main() {
     expect((l.name, l.colorIndex, l.icon), ('Ofis', 2, 'star'));
     expect(find.descendant(of: tab('work'), matching: find.text('Ofis')), findsOneWidget);
     handle.dispose();
+    await shutdownMatrix(tester, c);
+  });
+
+  testWidgets('F2 (beşinci dalga): görevler paylaşılan ilk listeye değil, paylaşılmayan ilk listeye gider',
+      (tester) async {
+    final c = await matrixController(tester);
+    c.applyRemote(const RemoteBatch(lists: [TaskList(id: 'shared:o1:L1', name: 'Ortak', order: -1)]));
+    expect(c.lists.first.id, 'shared:o1:L1');
+    addTask(c, 'a', 'Rapor', listId: 'work');
+    await pumpMatrix(tester, c);
+    await tester.longPress(tab('work'));
+    await tester.pumpAndSettle();
+    await tester.tap(deleteButton());
+    await tester.pumpAndSettle();
+    expect(find.text('“İş” silinecek. İçindeki 1 görev “Kişisel” listesine taşınır.'), findsOneWidget);
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Sil')));
+    await tester.pumpAndSettle();
+    expect(c.tasks.singleWhere((t) => t.id == 'a').listId, 'personal');
     await shutdownMatrix(tester, c);
   });
 
