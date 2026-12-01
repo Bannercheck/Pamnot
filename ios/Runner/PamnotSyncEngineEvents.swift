@@ -1,0 +1,200 @@
+import CloudKit
+import Foundation
+import os
+
+// MARK: - CKSyncEngineDelegate
+
+extension PamnotSyncEngine {
+  func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
+    // Events of an engine that was released (reset, sync off) are dropped.
+    guard syncEngine === engine else { return }
+    switch event {
+    case .stateUpdate(let update):
+      if (try? store.saveState(update.stateSerialization)) == nil { log.error("sync state write failed") }
+    case .accountChange(let change):
+      handleAccountChange(change)
+    case .fetchedDatabaseChanges(let changes):
+      let removed = changes.deletions.map(\.zoneID.zoneName).filter { SyncZone.kind(of: $0) == .privateZone }
+      guard !removed.isEmpty else { return }
+      deliver(["removedZones": removed]) {
+        try? self.store.saveKnownZones(self.store.knownZones().subtracting(removed))
+      }
+    case .fetchedRecordZoneChanges(let changes):
+      handleFetched(changes, syncEngine: syncEngine)
+    case .sentDatabaseChanges(let sent):
+      var known = store.knownZones()
+      known.formUnion(sent.savedZones.map(\.zoneID.zoneName))
+      known.subtract(sent.deletedZoneIDs.map(\.zoneName))
+      try? store.saveKnownZones(known)
+      if let failure = sent.failedZoneSaves.first { note(failure.error) }
+    case .sentRecordZoneChanges(let sent):
+      handleSent(sent, syncEngine: syncEngine)
+    case .didFetchChanges, .didSendChanges:
+      lastSync = SyncRecordCodec.milliseconds(Date())
+      emit("status")
+    default:
+      break
+    }
+  }
+
+  func nextRecordZoneChangeBatch(
+    _ context: CKSyncEngine.SendChangesContext, syncEngine: CKSyncEngine
+  ) async -> CKSyncEngine.RecordZoneChangeBatch? {
+    guard syncEngine === engine, !sendingPaused else { return nil }
+    let scope = context.options.scope
+    let changes = syncEngine.state.pendingRecordZoneChanges.filter { scope.contains($0) }
+    guard !changes.isEmpty else { return nil }
+    return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: changes) { recordID in
+      await self.recordToSend(recordID, syncEngine: syncEngine)
+    }
+  }
+
+  /// Builds the record from the outbox and its stored system fields; a change with nothing in the
+  /// outbox is dropped.
+  private func recordToSend(_ recordID: CKRecord.ID, syncEngine: CKSyncEngine) -> CKRecord? {
+    guard let entry = store.outboxEntry(for: recordID) else {
+      syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(recordID)])
+      return nil
+    }
+    var payloadAsset: URL?
+    if SyncRecordCodec.needsPayloadAsset(entry.wire) {
+      payloadAsset = try? store.writePayloadAsset(entry.wire.payload, for: recordID)
+      guard payloadAsset != nil else { return nil }  // Tried again on the next send.
+    }
+    return SyncRecordCodec.record(
+      for: entry.wire, base: store.systemFields(for: recordID), payloadAsset: payloadAsset, ink: entry.ink)
+  }
+
+  private func handleAccountChange(_ change: CKSyncEngine.Event.AccountChange) {
+    let kind: String
+    switch change.changeType {
+    case .signIn: kind = "signedIn"
+    case .signOut:
+      kind = "signedOut"
+      account = "noAccount"
+      me = ""
+    case .switchAccounts: kind = "switched"
+    @unknown default: kind = "switched"
+    }
+    sendingPaused = true
+    log.info("sync account changed: \(kind, privacy: .public)")
+    deliver(["account": kind])
+  }
+
+  /// What iCloud sends goes to Dart; system fields are stored and the outbox changed only once
+  /// the batch is in the inbox.
+  private func handleFetched(_ changes: CKSyncEngine.Event.FetchedRecordZoneChanges, syncEngine: CKSyncEngine) {
+    var records: [[String: Any]] = []
+    var conflicts: [[String: Any]] = []
+    var sentKeys: [String] = []
+    var adopted: [CKRecord] = []
+    var superseded: [CKRecord.ID] = []
+    for modification in changes.modifications {
+      let record = modification.record
+      switch store.outboxHolds(record) {
+      case .none:
+        // Nothing waits here: iCloud's version is the current one.
+        if let wire = store.incomingWire(record) { records.append(wire) }
+        adopted.append(record)
+      case .some(true):
+        // This device's own version came back: iCloud has it.
+        if let ref = SyncRef(recordID: record.recordID) { sentKeys.append(ref.key) }
+        adopted.append(record)
+        superseded.append(record.recordID)
+      case .some(false):
+        // Another device changed a record whose local version waits to be sent. The local version
+        // must not go out with the new change tag (it would overwrite the other device's): iCloud's
+        // version goes to Dart as a conflict, Dart merges and pushes again. If it cannot be read,
+        // nothing is stored and the send gets `serverRecordChanged`.
+        guard let wire = store.incomingWire(record) else { continue }
+        conflicts.append(wire)
+        adopted.append(record)
+        superseded.append(record.recordID)
+      }
+    }
+    // Deletions in iCloud only erase what Dart already dropped (old tombstones, moved records);
+    // a record deleted by the user arrives above as a record marked deleted.
+    let deleted = changes.deletions.map(\.recordID)
+    log.info("sync fetched \(records.count, privacy: .public) records, \(conflicts.count, privacy: .public) conflicts")
+    var batch: [String: Any] = [:]
+    if !records.isEmpty { batch["records"] = records }
+    if !conflicts.isEmpty { batch["conflicts"] = conflicts }
+    if !sentKeys.isEmpty { batch["sent"] = sentKeys }
+    deliver(batch, then: { [adopted, superseded] in
+      for record in adopted { try? self.store.saveSystemFields(of: record) }
+      superseded.forEach(self.store.removeOutbox(for:))
+      syncEngine.state.remove(pendingRecordZoneChanges: superseded.map { .saveRecord($0) })
+      deleted.forEach(self.store.removeSystemFields(for:))
+    })
+  }
+
+  private func handleSent(_ sent: CKSyncEngine.Event.SentRecordZoneChanges, syncEngine: CKSyncEngine) {
+    var sentKeys: [String] = []
+    var failed: [[String: Any]] = []
+    var conflicts: [[String: Any]] = []
+    var retry: [CKSyncEngine.PendingRecordZoneChange] = []
+    var missingZones: Set<String> = []
+    var lost: [(server: CKRecord, sent: CKRecord)] = []
+
+    for record in sent.savedRecords {
+      try? store.saveSystemFields(of: record)
+      store.removeOutbox(sentAs: record)
+      if store.outboxHolds(record) != nil {
+        // Dart pushed a newer version while this one was being sent: that one still goes.
+        retry.append(.saveRecord(record.recordID))
+      } else if let ref = SyncRef(recordID: record.recordID) {
+        sentKeys.append(ref.key)
+      }
+    }
+    for failure in sent.failedRecordSaves {
+      let recordID = failure.record.recordID
+      switch failure.error.code {
+      case .serverRecordChanged:
+        // The server's version goes to Dart, which merges and pushes again. If it cannot be
+        // read, this device's version is sent again on top of it: nothing is lost.
+        // Its system fields are stored and the outbox entry dropped only once Dart has it.
+        if let server = failure.error.serverRecord, let wire = store.incomingWire(server) {
+          lost.append((server, failure.record))
+          conflicts.append(wire)
+        } else {
+          if let server = failure.error.serverRecord { try? store.saveSystemFields(of: server) }
+          retry.append(.saveRecord(recordID))
+        }
+      case .zoneNotFound:
+        missingZones.insert(recordID.zoneID.zoneName)
+        retry.append(.saveRecord(recordID))
+      case .unknownItem:
+        store.removeSystemFields(for: recordID)
+        retry.append(.saveRecord(recordID))
+      default:
+        // Dart keeps the record changed and pushes it again later.
+        note(failure.error)
+        let code = failure.error.code == .quotaExceeded ? "quota" : "failed"
+        failed.append(["key": SyncRef(recordID: recordID)?.key ?? "", "code": code])
+      }
+    }
+    sent.deletedRecordIDs.forEach(store.removeSystemFields(for:))
+
+    if !missingZones.isEmpty {
+      try? store.saveKnownZones(store.knownZones().subtracting(missingZones))
+      queueZones(missingZones, engine: syncEngine)
+    }
+    if !retry.isEmpty { syncEngine.state.add(pendingRecordZoneChanges: retry) }
+    if failed.isEmpty && !sentKeys.isEmpty { lastError = nil }
+    log.info("sync sent \(sentKeys.count, privacy: .public), failed \(failed.count, privacy: .public)")
+    var batch: [String: Any] = [:]
+    if !sentKeys.isEmpty { batch["sent"] = sentKeys }
+    if !failed.isEmpty { batch["failed"] = failed }
+    if !conflicts.isEmpty { batch["conflicts"] = conflicts }
+    deliver(batch, then: { [lost] in
+      var again: [CKSyncEngine.PendingRecordZoneChange] = []
+      for (server, sentRecord) in lost {
+        try? self.store.saveSystemFields(of: server)
+        self.store.removeOutbox(sentAs: sentRecord)
+        // A version Dart pushed after the one that lost still goes, on the server's change tag.
+        if self.store.outboxHolds(sentRecord) != nil { again.append(.saveRecord(server.recordID)) }
+      }
+      if !again.isEmpty { syncEngine.state.add(pendingRecordZoneChanges: again) }
+    })
+  }
+}

@@ -418,7 +418,7 @@ def check_intents(tables):
 
 # Bridges AppDelegate registers on the UI engine only, after the background-engine callback.
 UI_ENGINE_BRIDGES = ("PamnotLaunchBridge", "PamnotAccessibilityBridge", "PamnotAlarmPlugin",
-                     "PamnotPipPlugin", "PamnotMeetingPlugin")
+                     "PamnotPipPlugin", "PamnotMeetingPlugin", "PamnotSyncPlugin")
 
 
 def check_app_delegate():
