@@ -342,6 +342,51 @@ void main() {
     await shutdown(tester);
   });
 
+  testWidgets('F1: sesli görev ekranı açıkken toplantı isteği yok sayılır; toplantı motoru başlamaz', (tester) async {
+    await boot(tester);
+    voiceRequests.value = VoiceRequest.listen;
+    await tester.pumpAndSettle();
+    expect(find.byType(VoiceCapturePage), findsOneWidget);
+    expect(speech.listening, isTrue);
+
+    meetingRequests.value++;
+    await tester.pumpAndSettle();
+    expect(find.byType(MeetingListenPage), findsNothing);
+    expect(engine.starts, 0);
+    expect(notesSection.value, NotesSection.notes);
+    await tester.tap(find.byKey(const Key('voice-close')));
+    await tester.pumpAndSettle();
+    expect(VoiceCapturePage.isOpen, isFalse);
+    expect(MeetingListenPage.isOpen, isFalse);
+    await shutdown(tester);
+  });
+
+  testWidgets('F1: toplantı dinlenirken sesli görev isteği ekranı duraklatılmış açar; mikrofon açılmaz', (tester) async {
+    await boot(tester);
+    meetingRequests.value++;
+    await tester.pumpAndSettle();
+    expect(find.byType(MeetingListenPage), findsOneWidget);
+    expect(engine.starts, 1);
+
+    voiceRequests.value = VoiceRequest.listen;
+    await tester.pumpAndSettle();
+    expect(voiceRequests.value, isNull);
+    expect(find.byType(VoiceCapturePage), findsOneWidget);
+    expect(speech.calls.where((c) => c.startsWith('start')), isEmpty);
+
+    // The shortcut again while the paused screen shows: still no listening.
+    voiceRequests.value = VoiceRequest.listen;
+    await tester.pumpAndSettle();
+    expect(speech.calls.where((c) => c.startsWith('start')), isEmpty);
+    expect(engine.starts, 1);
+    await tester.tap(find.byKey(const Key('voice-close')));
+    await tester.pumpAndSettle();
+    expect(VoiceCapturePage.isOpen, isFalse);
+    await finishListening(tester);
+    expect(MeetingListenPage.isOpen, isFalse);
+    await shutdown(tester);
+  });
+
   testWidgets('arama başlık ve transkriptte bulur; silme Geri al ile döner', (tester) async {
     await boot(tester);
     seed('m1', 'Satış toplantısı', ['Hedefler konuşuldu.'], at: DateTime(2026, 11, 20, 10));

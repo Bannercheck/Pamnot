@@ -104,11 +104,13 @@ class _HomeShellState extends State<HomeShell> {
   /// shortcut while the screen is showing goes to it: it listens again if it
   /// waits for a tap (paused), and is ignored while it listens, previews or
   /// is being corrected. A link while it is showing changes nothing.
+  /// While a meeting is being listened to, the microphone is the meeting's:
+  /// the screen opens paused and a shortcut does not make it listen.
   void _onVoiceRequest() {
     final request = voiceRequests.value;
     if (request == null || !mounted) return;
     voiceRequests.value = null;
-    final listen = request == VoiceRequest.listen;
+    final listen = request == VoiceRequest.listen && !MeetingListenPage.isOpen;
     if (VoiceCapturePage.isOpen) {
       if (listen) VoiceCapturePage.requestAgain();
       return;
@@ -118,13 +120,14 @@ class _HomeShellState extends State<HomeShell> {
 
   /// "Listen to Meeting" (also before this shell existed): Notes, its
   /// Meetings half, and the listening screen, which starts listening. Ignored
-  /// while that screen is open. Voice task capture is not involved.
+  /// while that screen is open, and entirely while the voice task screen is
+  /// open (it owns the microphone). Voice task capture is not involved.
   void _onMeetingRequest() {
     final n = meetingRequests.value;
     if (!mounted || n == _meetingRequestsSeen) return;
     final raised = n > _meetingRequestsSeen;
     _meetingRequestsSeen = n;
-    if (!raised) return;
+    if (!raised || VoiceCapturePage.isOpen) return;
     notesSection.value = NotesSection.meetings;
     _go(1);
     if (MeetingListenPage.isOpen) return;
