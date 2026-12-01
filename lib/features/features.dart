@@ -5,6 +5,9 @@ import '../state/app_scope.dart';
 import 'calendar/calendar_view_controller.dart';
 import 'meetings/meeting_engine.dart';
 import 'meetings/meetings_controller.dart';
+import 'sharing/groups_store.dart';
+import 'sharing/share_bridge.dart';
+import 'sharing/share_controller.dart';
 import 'sync/conflict_log.dart';
 import 'sync/record_index.dart';
 import 'sync/sync_bridge.dart';
@@ -17,9 +20,10 @@ import 'sync/sync_controller.dart';
 /// an omitted bridge falls back to its in-memory `No…` implementation. Only
 /// `main.dart` passes the real platform bridges.
 class Features {
-  Features({required this.app, MeetingEngine? meetingEngine, SyncBridge? syncBridge})
+  Features({required this.app, MeetingEngine? meetingEngine, SyncBridge? syncBridge, ShareBridge? shareBridge})
     : meetingEngine = meetingEngine ?? NoMeetingEngine(),
-      syncBridge = syncBridge ?? NoSyncBridge();
+      syncBridge = syncBridge ?? NoSyncBridge(),
+      shareBridge = shareBridge ?? NoShareBridge();
 
   final AppController app;
 
@@ -43,6 +47,15 @@ class Features {
     clock: app.now,
   );
 
+  /// The native list sharing.
+  final ShareBridge shareBridge;
+
+  /// The share groups, on this device only.
+  late final GroupsStore groups = GroupsStore(app.store);
+
+  /// Which lists are shared and with whom.
+  late final ShareController shares = ShareController(app: app, sync: sync, bridge: shareBridge, store: app.store);
+
   /// The calendar page's state, created on first use.
   late final CalendarViewController calendar = CalendarViewController(app);
 
@@ -56,7 +69,10 @@ class Features {
 
   /// Reads the feature documents. Called after `runApp`, without awaiting,
   /// so it never delays the first frame.
-  Future<void> load() async {}
+  Future<void> load() async {
+    await groups.load();
+    await shares.load();
+  }
 
   /// The nearest [FeaturesScope]; without one, the [Features.local] kept for
   /// the [AppScope]'s controller, the same instance every time.

@@ -15,6 +15,8 @@ import 'features/features.dart';
 import 'features/meetings/meeting_engine.dart';
 import 'features/overdue/overdue_inbox.dart';
 import 'features/overdue/overdue_notice.dart';
+import 'features/sharing/assignment.dart';
+import 'features/sharing/share_bridge.dart';
 import 'features/sync/sync_bridge.dart';
 import 'features/sync/sync_startup.dart';
 import 'prediction/word_predictor.dart';
@@ -38,6 +40,9 @@ Future<void> main() async {
   await initializeDateFormatting();
 
   late final AppController controller;
+  // Which device alerts for a task on a shared list; it learns the shares
+  // once the features exist.
+  final policy = SharedTaskPolicy();
   final scheduler = LocalNotificationScheduler(
     onTap: (payload) => notificationTaps.value = payload,
     // Read in init(), after load(): the actions follow the app's language.
@@ -60,6 +65,7 @@ Future<void> main() async {
     // Building it plays nothing; a guide video starts only from a tap.
     pip: createPipPlayer(),
     alertProviders: const [overdueAlerts],
+    policy: policy,
   );
   await controller.load();
   // The same documents the background Done action writes to.
@@ -69,7 +75,18 @@ Future<void> main() async {
   // listening".
   // Building the sync bridge calls nothing; its sync index and conflict log
   // are read when sync starts.
-  final features = Features(app: controller, meetingEngine: createMeetingEngine(), syncBridge: createSyncBridge());
+  // Building the share bridge calls nothing; a list is shared only from a tap.
+  final features = Features(
+    app: controller,
+    meetingEngine: createMeetingEngine(),
+    syncBridge: createSyncBridge(),
+    shareBridge: createShareBridge(),
+  );
+  policy.directory = features.shares;
+  features.sync
+    ..onZonesRemoved = features.shares.zonesRemoved
+    ..onTasksApplied = (before, after) =>
+        unawaited(notifyAssignments(controller, assignmentNotes(before: before, after: after, me: features.sync.me)));
   // Sync waits for the meetings: before they are read the list looks empty.
   final meetingsRead = features.meetings.load().then((_) => true, onError: (Object e) {
     debugPrint('Meetings unreadable: ${e.runtimeType}');
@@ -79,6 +96,11 @@ Future<void> main() async {
   // iCloud sync starts after the first frame, never delaying it.
   unawaited(startSyncAfterFirstFrame(features.sync, meetingsRead));
   unawaited(applyOverdueInbox(controller, overdueInbox));
+  unawaited(
+    features.load().catchError((Object e) {
+      debugPrint('Share documents unreadable: ${e.runtimeType}');
+    }),
+  );
 
   // Everything below is off the critical path to the first frame.
   // The motivation lines join the first sync, once the first frame is out.

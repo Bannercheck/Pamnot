@@ -601,4 +601,47 @@ class S {
   String get conflictCopy => _('Metni kopyala', 'Copy text');
   String get syncUnsupported =>
       _("iCloud eşitleme yalnız iPhone ve iPad'de çalışır.", 'iCloud sync works on iPhone and iPad only.');
+
+  // Sharing
+  String get share => _('Paylaş', 'Share');
+  String get shareList => _('Listeyi paylaş', 'Share list');
+  String get sharedWithMe => _('Benimle paylaşılan', 'Shared with me');
+  String get sharedList => _('Paylaşılan liste', 'Shared list');
+  String get sharePeople => _('Kişiler', 'People');
+  String get shareOwner => _('Sahibi', 'Owner');
+  String get sharePending => _('Daveti bekliyor', 'Invitation pending');
+  String get shareStop => _('Paylaşımı durdur', 'Stop sharing');
+  String get shareStopConfirm => _('Liste diğer kişilerin cihazlarından kalkar; sende aynen kalır.',
+      "The list is removed from the other people's devices; it stays on yours.");
+  String get shareLeave => _('Listeden ayrıl', 'Leave list');
+  String get shareLeaveConfirm => _('Liste bu cihazdan kalkar; diğer kişilerde kalır.',
+      'The list is removed from this device; it stays for the others.');
+  String get shareNeedsICloud =>
+      _('Paylaşmak için iCloud eşitlemesi açık olmalı.', 'iCloud sync must be on to share.');
+  String get shareFailed => _('Paylaşım açılamadı.', 'Sharing could not be opened.');
+  String get shareOnlyOwner => _('Bunu yalnız listenin sahibi yapabilir.', 'Only the list owner can do this.');
+  String get sharePickGroup => _('Grup seç', 'Choose a group');
+  String get sharePickPerson => _('Kişi seç…', 'Choose people…');
+  String get shareNoGroup => _('Grup olmadan paylaş', 'Share without a group');
+  String get groups => _('Gruplar', 'Groups');
+  String get groupNew => _('Yeni grup', 'New group');
+  String get groupName => _('Grup adı', 'Group name');
+  String get groupAddMember => _('Kişi ekle', 'Add person');
+  String get groupFromContacts => _('Rehberden seç', 'Choose from Contacts');
+  String get groupFromShared => _('Daha önce paylaştıkların', 'People you shared with');
+  String get groupEmpty => _(
+      'Henüz grup yok. "Aile" gibi bir grup oluşturup listeleri tek dokunuşla paylaşabilirsin.',
+      'No groups yet. Create one like "Family" to share lists in one tap.');
+  String get groupDelete => _('Grubu sil', 'Delete group');
+  String groupMembers(int n) => _('$n kişi', '$n people');
+  String get assignee => _('Atanan kişi', 'Assignee');
+  String get assigneeNone => _('Kimse', 'No one');
+  String assignedTo(String name) => _('Atanan: $name', 'Assigned to: $name');
+  String get assignedToMe => _('Bana atananlar', 'Assigned to me');
+  String assignedNotice(String task) => _('Size bir görev atandı: $task', 'A task was assigned to you: $task');
+  String assignedDoneNotice(String task) =>
+      _('Atadığınız görev tamamlandı: $task', 'A task you assigned was completed: $task');
+  String get assignNotificationsSetting => _('Atama bildirimleri', 'Assignment notifications');
+  String get assignNotificationsHint => _('Sana görev atanınca ve atadığın görev tamamlanınca haber verir.',
+      'Tells you when a task is assigned to you and when one you assigned is completed.');
 }

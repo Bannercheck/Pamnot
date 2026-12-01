@@ -32,6 +32,7 @@ class AppSettings {
     this.calendarShowPamnot = true,
     String meetingLocale = '',
     this.iCloudSync = true,
+    this.assignNotifications = true,
   })  : meetingLocale = meetingLocale == 'tr-TR' || meetingLocale == 'en-US' ? meetingLocale : '',
         motivationMinutes = motivationMinutes < 0 ? 0 : (motivationMinutes > 1439 ? 1439 : motivationMinutes);
 
@@ -111,6 +112,10 @@ class AppSettings {
   /// (iOS only). Settings themselves never sync.
   final bool iCloudSync;
 
+  /// A notification when a task on a shared list is assigned to this user,
+  /// and when a task they assigned is completed.
+  final bool assignNotifications;
+
   AppSettings copyWith({
     AppLanguage? language,
     ThemeMode? themeMode,
@@ -136,6 +141,7 @@ class AppSettings {
     bool? calendarShowPamnot,
     String? meetingLocale,
     bool? iCloudSync,
+    bool? assignNotifications,
   }) =>
       AppSettings(
         language: language ?? this.language,
@@ -162,6 +168,7 @@ class AppSettings {
         calendarShowPamnot: calendarShowPamnot ?? this.calendarShowPamnot,
         meetingLocale: meetingLocale ?? this.meetingLocale,
         iCloudSync: iCloudSync ?? this.iCloudSync,
+        assignNotifications: assignNotifications ?? this.assignNotifications,
       );
 
   Map<String, Object?> toJson() => {
@@ -189,6 +196,7 @@ class AppSettings {
         'calendarShowPamnot': calendarShowPamnot,
         'meetingLocale': meetingLocale,
         'iCloudSync': iCloudSync,
+        'assignNotifications': assignNotifications,
       };
 
   factory AppSettings.fromJson(Map<String, Object?> j) => AppSettings(
@@ -228,5 +236,6 @@ class AppSettings {
         calendarShowPamnot: j['calendarShowPamnot'] != false,
         meetingLocale: switch (j['meetingLocale']) { final String l => l, _ => '' },
         iCloudSync: j['iCloudSync'] != false,
+        assignNotifications: j['assignNotifications'] != false,
       );
 }
