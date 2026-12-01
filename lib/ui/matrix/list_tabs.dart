@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../features/features.dart';
+import '../../features/sharing/share_sheet.dart';
+import '../../features/sync/zone_ref.dart';
 import '../../l10n/strings.dart';
 import '../../models/task_list.dart';
 import '../../state/app_controller.dart';
@@ -10,11 +13,13 @@ import 'habits_page.dart';
 import 'list_editor.dart';
 import 'list_icons.dart';
 
-enum _More { habits, settings }
+enum _More { share, habits, settings }
 
 /// The glass strip at the top of the Matrix screen: one chip per list
-/// (scrolls sideways), **+** for a new list, and the ⋯ menu (Habits,
-/// Settings). Tap a chip to show that list, long-press it to edit it.
+/// (scrolls sideways), **+** for a new list, and the ⋯ menu (Share for the
+/// shown list when it is this user's own, Habits, Settings). Tap a chip to
+/// show that list, long-press it to edit it. A shared list's chip carries a
+/// people icon.
 class ListTabs extends StatefulWidget {
   const ListTabs({super.key, required this.app});
 
@@ -41,10 +46,26 @@ class _ListTabsState extends State<ListTabs> {
     });
   }
 
+  void _onMore(_More choice) {
+    if (choice == _More.share) {
+      showShareSheet(context, widget.app.currentListId);
+      return;
+    }
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => choice == _More.habits ? const HabitsPage() : const SettingsPage(),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
+    final shares = Features.of(context).shares;
+    return ListenableBuilder(listenable: shares, builder: (context, _) => _build(context));
+  }
+
+  Widget _build(BuildContext context) {
     final app = widget.app;
     final s = S.of(context);
+    final shares = Features.of(context).shares;
     final current = app.currentListId;
     _revealSelected();
     return GlassPanel(
@@ -63,6 +84,11 @@ class _ListTabsState extends State<ListTabs> {
                       child: _ListChip(
                         key: Key('list-tab-${l.id}'),
                         list: l,
+                        shared: !shares.isShared(l.id)
+                            ? null
+                            : ZoneRef.isSharedListId(l.id)
+                                ? s.sharedWithMe
+                                : s.sharedList,
                         selected: l.id == current,
                         anchor: l.id == current ? _selectedKey : null,
                         onTap: () => app.selectList(l.id),
@@ -82,13 +108,13 @@ class _ListTabsState extends State<ListTabs> {
           PopupMenuButton<_More>(
             key: const Key('matrix-more'),
             icon: const Icon(Icons.more_horiz_rounded),
-            onSelected: (v) => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => switch (v) {
-                _More.habits => const HabitsPage(),
-                _More.settings => const SettingsPage(),
-              },
-            )),
+            onSelected: _onMore,
             itemBuilder: (context) => [
+              if (!ZoneRef.isSharedListId(current))
+                PopupMenuItem(
+                  value: _More.share,
+                  child: ListTile(leading: const Icon(Icons.person_add_alt_outlined), title: Text(s.share)),
+                ),
               PopupMenuItem(
                 value: _More.habits,
                 child: ListTile(leading: const Icon(Icons.spa_outlined), title: Text(s.habits)),
@@ -112,10 +138,15 @@ class _ListChip extends StatelessWidget {
     required this.selected,
     required this.onTap,
     required this.onLongPress,
+    this.shared,
     this.anchor,
   });
 
   final TaskList list;
+
+  /// The spoken label of a shared list ("Shared list", "Shared with me");
+  /// null when the list is not shared.
+  final String? shared;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
@@ -131,6 +162,7 @@ class _ListChip extends StatelessWidget {
       key: anchor,
       button: true,
       selected: selected,
+      value: shared,
       onLongPressHint: s.renameList,
       child: Material(
         color: selected ? c.primaryContainer : Colors.transparent,
@@ -149,6 +181,10 @@ class _ListChip extends StatelessWidget {
                   PastelDot(list.colorIndex),
                   const SizedBox(width: 6),
                   Icon(listIconOf(list.icon), size: 18, color: fg),
+                  if (shared != null) ...[
+                    const SizedBox(width: 2),
+                    Icon(Icons.group_outlined, size: 18, color: fg),
+                  ],
                   const SizedBox(width: 6),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 200),
