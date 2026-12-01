@@ -16,6 +16,9 @@ class FakeShareBridge implements ShareBridge {
   /// What [participants] answers.
   List<Participant> participantsValue = const [];
 
+  /// While true, [participants] fails as an unreachable native side does.
+  bool participantsFail = false;
+
   /// What [pickContact] answers.
   GroupMember? contact;
 
@@ -43,9 +46,9 @@ class FakeShareBridge implements ShareBridge {
   }
 
   @override
-  Future<List<Participant>> participants(ZoneRef zone) async {
+  Future<List<Participant>?> participants(ZoneRef zone) async {
     asked.add(zone);
-    return participantsValue;
+    return participantsFail ? null : participantsValue;
   }
 
   @override

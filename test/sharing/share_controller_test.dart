@@ -34,7 +34,7 @@ class _OrderedShareBridge extends FakeShareBridge {
   }
 
   @override
-  Future<List<Participant>> participants(ZoneRef zone) {
+  Future<List<Participant>?> participants(ZoneRef zone) {
     log.add('participants');
     return super.participants(zone);
   }
@@ -257,6 +257,51 @@ void main() {
     expect(c.isShared('work'), isFalse);
     expect(c.infoFor('work'), isNull);
     expect(d.app.lists.map((l) => l.id), contains('work'));
+  });
+
+  test('F1: participants başarısızken sahibin girdisi kalır ve stopSharing köprüyü çağırır', () async {
+    final (d, c, share) = await boot();
+    share.participantsValue = [person('_me', 'Ben', owner: true, me: true), person('_a', 'Ayşe')];
+    await c.share('work');
+    expect(c.isShared('work'), isTrue);
+
+    share.participantsFail = true;
+    await c.refresh('work');
+    await c.refresh();
+    share.signal('shares');
+    await d.settle();
+    expect(c.isShared('work'), isTrue);
+    expect(c.infoFor('work')!.participants.map((p) => p.id), ['_me', '_a']);
+    expect(d.store.data[ShareController.storeKey], contains('"work"'));
+
+    expect(await c.stopSharing('work'), isTrue);
+    expect(share.stopped, [const ZoneRef.private('list-work')]);
+    expect(c.isShared('work'), isFalse);
+  });
+
+  test('F1: tam refresh eşitleme açıkken kendi listelerini de sorar; sahibin ikinci cihazı paylaşımı öğrenir', () async {
+    final (d, c, share) = await boot();
+    expect(c.isShared('work'), isFalse);
+    share.participantsValue = [person('_me', 'Ben', owner: true, me: true), person('_a', 'Ayşe')];
+    share.signal('shares');
+    await d.settle();
+    expect(share.asked, contains(const ZoneRef.private('list-work')));
+    expect(c.isShared('work'), isTrue);
+    expect(c.infoFor('work')!.isOwner, isTrue);
+    expect(share.presented, isEmpty);
+
+    // Not shared any more: an empty answer forgets it.
+    share.participantsValue = const [];
+    await c.refresh();
+    expect(c.isShared('work'), isFalse);
+  });
+
+  test('F1: eşitleme kapalıyken tam refresh kendi listelerini sormaz', () async {
+    final (_, c, share) = await boot(start: false);
+    share.participantsValue = [person('_me', 'Ben', owner: true, me: true), person('_a', 'Ayşe')];
+    await c.refresh();
+    expect(share.asked, isEmpty);
+    expect(c.isShared('work'), isFalse);
   });
 
   test('leave: liste ve görevleri yerelden kalkar; alıcının diğer listeleri ve görevleri durur', () async {

@@ -17,8 +17,9 @@ abstract class ShareBridge {
   /// inviting [invite] with read-write access.
   Future<ShareOutcome> present(ZoneRef zone, {required String title, List<GroupMember> invite = const []});
 
-  /// The people in the share of [zone]; empty when it is not shared.
-  Future<List<Participant>> participants(ZoneRef zone);
+  /// The people in the share of [zone]; empty when it is not shared, null
+  /// when the native side could not be asked (the share may still be there).
+  Future<List<Participant>?> participants(ZoneRef zone);
 
   /// Stops sharing [zone]; the owner only.
   Future<void> stop(ZoneRef zone);
@@ -43,7 +44,7 @@ class NoShareBridge implements ShareBridge {
       ShareOutcome.failed;
 
   @override
-  Future<List<Participant>> participants(ZoneRef zone) async => const [];
+  Future<List<Participant>?> participants(ZoneRef zone) async => const [];
 
   @override
   Future<void> stop(ZoneRef zone) async {}
@@ -60,7 +61,7 @@ class NoShareBridge implements ShareBridge {
 
 /// The iOS bridge over 'app.pamnot/share'. The native side calls `signal`
 /// with 'shares'. [present], [participants] and [pickContact] never throw:
-/// a failed call is [ShareOutcome.failed], no one or null. [stop] and
+/// a failed call is [ShareOutcome.failed] or null. [stop] and
 /// [leave] pass native errors on as [PlatformException], so the caller
 /// knows nothing changed.
 class MethodChannelShareBridge implements ShareBridge {
@@ -112,9 +113,9 @@ class MethodChannelShareBridge implements ShareBridge {
   }
 
   @override
-  Future<List<Participant>> participants(ZoneRef zone) async {
+  Future<List<Participant>?> participants(ZoneRef zone) async {
     final raw = await _ask('participants', {'zone': zone.toString()});
-    if (raw is! List) return const [];
+    if (raw is! List) return null;
     return List.unmodifiable([for (final p in raw) ?Participant.fromWire(p)]);
   }
 

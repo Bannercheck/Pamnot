@@ -213,15 +213,18 @@ void main() {
           'bozuk',
           null,
         ];
-        final list = await b.participants(ZoneRef.forList('shared:_o:work'));
+        final list = (await b.participants(ZoneRef.forList('shared:_o:work')))!;
         expect(calls.single.arguments, {'zone': 'shared:_o:list-work'});
         expect([for (final x in list) x.name], ['Sahip', 'Bekleyen']);
         expect(list.first.isOwner && list.first.isMe, isTrue);
         expect(list.last.status, ParticipantStatus.pending);
+        answer = (_) => [];
+        expect(await b.participants(ZoneRef.forList('work')), isEmpty);
+        // A failure is not "not shared": null, so the last known share stays.
         answer = (_) => 'liste değil';
-        expect(await b.participants(ZoneRef.forList('work')), isEmpty);
+        expect(await b.participants(ZoneRef.forList('work')), isNull);
         answer = (_) => throw PlatformException(code: 'failed');
-        expect(await b.participants(ZoneRef.forList('work')), isEmpty);
+        expect(await b.participants(ZoneRef.forList('work')), isNull);
       });
 
       test('stop ve leave bölgeyi gönderir; pickContact kişiyi okur, geçersizse null', () async {
@@ -271,7 +274,7 @@ void main() {
       b.onSignal = got.add;
       expect(await b.present(ZoneRef.forList('work'), title: 'İş'), ShareOutcome.cancelled);
       expect(b.presented.single.zone, ZoneRef.forList('work'));
-      expect((await b.participants(ZoneRef.forList('work'))).single.name, 'Ayşe');
+      expect((await b.participants(ZoneRef.forList('work')))!.single.name, 'Ayşe');
       await b.stop(ZoneRef.forList('work'));
       await b.leave(ZoneRef.forList('shared:_o:work'));
       expect(b.stopped.single, ZoneRef.forList('work'));

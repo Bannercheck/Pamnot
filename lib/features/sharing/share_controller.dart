@@ -78,14 +78,18 @@ class ShareController extends ChangeNotifier implements ShareDirectory {
   }
 
   /// Asks the bridge who is in the share of [listId], or of every list that
-  /// is shared or was, and forgets lists that are gone.
+  /// is shared or was (and, while sync is on, every list of this user, so
+  /// another device of the owner learns its shares), and forgets lists that
+  /// are gone. A list the bridge could not be asked about keeps what was
+  /// last known.
   Future<void> refresh([String? listId]) async {
     final here = {for (final l in app.lists) l.id};
+    final askOwn = _syncIsOn;
     final ids = listId != null
         ? [if (here.contains(listId)) listId]
         : [
             for (final id in here)
-              if (ZoneRef.isSharedListId(id) || _shares.containsKey(id)) id,
+              if (ZoneRef.isSharedListId(id) || _shares.containsKey(id) || askOwn) id,
           ];
     var changed = false;
     if (listId == null) {
@@ -95,6 +99,7 @@ class ShareController extends ChangeNotifier implements ShareDirectory {
     }
     for (final id in ids) {
       final people = await bridge.participants(ZoneRef.forList(id));
+      if (people == null) continue;
       if (people.isEmpty) {
         changed = _shares.remove(id) != null || changed;
       } else {
@@ -125,13 +130,11 @@ class ShareController extends ChangeNotifier implements ShareDirectory {
   @override
   String ownerOf(String listId) => ZoneRef.isSharedListId(listId) ? ZoneRef.forList(listId).owner! : me;
 
+  bool get _syncIsOn => bridge.isSupported && app.settings.iCloudSync && _syncOn.contains(sync.status.state);
+
   /// Sync is on and the list is this user's own.
   bool canShare(String listId) =>
-      bridge.isSupported &&
-      app.settings.iCloudSync &&
-      _syncOn.contains(sync.status.state) &&
-      !ZoneRef.isSharedListId(listId) &&
-      app.lists.any((l) => l.id == listId);
+      _syncIsOn && !ZoneRef.isSharedListId(listId) && app.lists.any((l) => l.id == listId);
 
   /// Opens the system share sheet for [listId], inviting the members of
   /// [group]. The list is synced first, so its zone is in iCloud.
