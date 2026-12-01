@@ -12,8 +12,9 @@ import UIKit
 ///   `ack {token}` drops what that `take` returned.
 /// - `syncNow`, `setEnabled {enabled}`, `deleteCloudData`, `reset`.
 /// The engine calls Dart's `signal` with "inbox" or "status". Silent pushes reach this plugin as an
-/// application delegate and go to `PamnotSyncBackground`. Shared zones (`shared:…`) are not
-/// supported yet: `unsupported`.
+/// application delegate and go to `PamnotSyncBackground`. `push` and `erase` take records of shared
+/// zones (`shared:<owner>:list-<id>`) too, which go to the shared database; `eraseZones` takes only
+/// private zones (a shared list is left through 'app.pamnot/share'), a shared one is `unsupported`.
 final class PamnotSyncPlugin: NSObject, FlutterPlugin {
   static let shared = PamnotSyncPlugin()
 
@@ -24,12 +25,8 @@ final class PamnotSyncPlugin: NSObject, FlutterPlugin {
   private enum Check<Value> {
     case ok(Value)
     case bad
+    /// Only `eraseZones` gets this (a shared zone).
     case shared
-
-    var isShared: Bool {
-      if case .shared = self { return true }
-      return false
-    }
   }
 
   private var channel: FlutterMethodChannel?
@@ -61,14 +58,12 @@ final class PamnotSyncPlugin: NSObject, FlutterPlugin {
       answer(result) { Self.dictionary(await engine.status()) }
     case "push":
       switch Self.list(arguments?["records"], Self.wire) {
-      case .bad: result(Self.badArgs("push needs {records: at most 500 valid records}"))
-      case .shared: result(Self.unsupported())
+      case .bad, .shared: result(Self.badArgs("push needs {records: at most 500 valid records}"))
       case .ok(let wires): answer(result) { try await engine.push(wires) }
       }
     case "erase":
       switch Self.list(arguments?["refs"], Self.ref) {
-      case .bad: result(Self.badArgs("erase needs {refs: at most 500 of {type, id, zone}}"))
-      case .shared: result(Self.unsupported())
+      case .bad, .shared: result(Self.badArgs("erase needs {refs: at most 500 of {type, id, zone}}"))
       case .ok(let refs): answer(result) { try await engine.erase(refs) }
       }
     case "eraseZones":
@@ -144,7 +139,7 @@ final class PamnotSyncPlugin: NSObject, FlutterPlugin {
   }
 
   private static func unsupported() -> FlutterError {
-    FlutterError(code: "unsupported", message: "Shared lists are not supported here", details: nil)
+    FlutterError(code: "unsupported", message: "A shared list is left, not erased", details: nil)
   }
 
   private static func dictionary(_ status: PamnotSyncEngine.Status) -> [String: Any] {
@@ -181,22 +176,16 @@ final class PamnotSyncPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  /// A record of a private or a shared zone.
   private static func ref(_ raw: Any) -> Check<SyncRef> {
     guard let map = raw as? [String: Any], let type = map["type"] as? String, let id = map["id"] as? String,
-      let zoneRaw = map["zone"]
+      let zone = map["zone"] as? String, let ref = SyncRef(type: type, id: id, zone: zone)
     else { return .bad }
-    switch zone(zoneRaw) {
-    case .bad: return .bad
-    case .shared: return .shared
-    case .ok(let zoneName):
-      guard let ref = SyncRef(type: type, id: id, zone: zoneName) else { return .bad }
-      return .ok(ref)
-    }
+    return .ok(ref)
   }
 
   private static func wire(_ raw: Any) -> Check<SyncWire> {
-    let checkedRef = ref(raw)
-    guard case .ok(let ref) = checkedRef else { return checkedRef.isShared ? .shared : .bad }
+    guard case .ok(let ref) = ref(raw) else { return .bad }
     guard let map = raw as? [String: Any], let updatedAt = map["updatedAt"] as? Int,
       let deleted = map["deleted"] as? Bool, let payload = map["payload"] as? String
     else { return .bad }

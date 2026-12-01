@@ -37,9 +37,21 @@ enum SyncZone {
     return .shared
   }
 
-  /// A zone of this user's private database.
+  /// The CloudKit zone [name] stands for: a zone of this user's private database, or for
+  /// `shared:<owner>:list-<id>` the owner's `list-<id>` in the shared database.
   static func id(_ name: String) -> CKRecordZone.ID {
-    CKRecordZone.ID(zoneName: name, ownerName: CKCurrentUserDefaultName)
+    if kind(of: name) == .shared {
+      let parts = name.split(separator: ":", omittingEmptySubsequences: false)
+      return CKRecordZone.ID(zoneName: String(parts[2]), ownerName: String(parts[1]))
+    }
+    return CKRecordZone.ID(zoneName: name, ownerName: CKCurrentUserDefaultName)
+  }
+
+  /// The inverse of [id]: a zone this user owns is named by its zone name; any other zone (one
+  /// shared with this user) is `shared:<owner>:<zone name>`. Callers check the result with [kind].
+  static func name(of zoneID: CKRecordZone.ID) -> String {
+    zoneID.ownerName == CKCurrentUserDefaultName
+      ? zoneID.zoneName : "\(sharedPrefix)\(zoneID.ownerName):\(zoneID.zoneName)"
   }
 
   private static func isListName(_ name: Substring) -> Bool {
@@ -61,25 +73,35 @@ struct SyncRef {
   let id: String
   let zone: String
 
-  var key: String { "\(type.rawValue):\(id)" }
-  var recordID: CKRecord.ID { CKRecord.ID(recordName: key, zoneID: SyncZone.id(zone)) }
+  /// The record's name in CloudKit.
+  var recordName: String { "\(type.rawValue):\(id)" }
+  /// The key Dart's sync index uses. It is [recordName], except for the list record of a shared
+  /// zone: Dart knows that list as `shared:<owner>:<id>` (lib/features/sync/zone_ref.dart).
+  var key: String {
+    guard type == .list, isShared, let owner = zone.split(separator: ":").dropFirst().first else {
+      return recordName
+    }
+    return "\(type.rawValue):shared:\(owner):\(id)"
+  }
+  var isShared: Bool { SyncZone.kind(of: zone) == .shared }
+  var recordID: CKRecord.ID { CKRecord.ID(recordName: recordName, zoneID: SyncZone.id(zone)) }
 
   init?(type: String, id: String, zone: String) {
     guard let type = SyncRecordType(rawValue: type), Self.isValidID(id),
-      SyncZone.kind(of: zone) == .privateZone
+      SyncZone.kind(of: zone) != .invalid
     else { return nil }
     self.type = type
     self.id = id
     self.zone = zone
   }
 
-  /// Reads a record ID from iCloud; nil when it is not a Pamnot record of the private database.
+  /// Reads a record ID from iCloud; nil when it is not a Pamnot record (a share record, say).
   init?(recordID: CKRecord.ID) {
     let name = recordID.recordName
     guard let colon = name.firstIndex(of: ":") else { return nil }
     self.init(
       type: String(name[..<colon]), id: String(name[name.index(after: colon)...]),
-      zone: recordID.zoneID.zoneName)
+      zone: SyncZone.name(of: recordID.zoneID))
   }
 
   /// `^[A-Za-z0-9_.:-]{1,128}$`

@@ -27,6 +27,8 @@
 	<string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
+	<key>CKSharingSupported</key>
+	<true/>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

@@ -7,21 +7,23 @@ import os
 extension PamnotSyncEngine {
   func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
     // Events of an engine that was released (reset, sync off) are dropped.
-    guard syncEngine === engine else { return }
+    guard isCurrent(syncEngine) else { return }
+    let shared = syncEngine === sharedEngine
     switch event {
     case .stateUpdate(let update):
-      if (try? store.saveState(update.stateSerialization)) == nil { log.error("sync state write failed") }
-    case .accountChange(let change):
-      handleAccountChange(change)
-    case .fetchedDatabaseChanges(let changes):
-      let removed = changes.deletions.map(\.zoneID.zoneName).filter { SyncZone.kind(of: $0) == .privateZone }
-      guard !removed.isEmpty else { return }
-      deliver(["removedZones": removed]) {
-        try? self.store.saveKnownZones(self.store.knownZones().subtracting(removed))
+      if (try? store.saveState(update.stateSerialization, shared: shared)) == nil {
+        log.error("sync state write failed")
       }
+    case .accountChange(let change):
+      // Both engines see the same change; the private one reports it.
+      if !shared { handleAccountChange(change) }
+    case .fetchedDatabaseChanges(let changes):
+      handleRemovedZones(changes.deletions.map(\.zoneID), syncEngine: syncEngine, shared: shared)
     case .fetchedRecordZoneChanges(let changes):
       handleFetched(changes, syncEngine: syncEngine)
     case .sentDatabaseChanges(let sent):
+      // No zone is ever saved to or deleted from the shared database by its engine.
+      guard !shared else { return }
       var known = store.knownZones()
       known.formUnion(sent.savedZones.map(\.zoneID.zoneName))
       known.subtract(sent.deletedZoneIDs.map(\.zoneName))
@@ -40,7 +42,7 @@ extension PamnotSyncEngine {
   func nextRecordZoneChangeBatch(
     _ context: CKSyncEngine.SendChangesContext, syncEngine: CKSyncEngine
   ) async -> CKSyncEngine.RecordZoneChangeBatch? {
-    guard syncEngine === engine, !sendingPaused else { return nil }
+    guard isCurrent(syncEngine), !sendingPaused else { return nil }
     let scope = context.options.scope
     let changes = syncEngine.state.pendingRecordZoneChanges.filter { scope.contains($0) }
     guard !changes.isEmpty else { return nil }
@@ -63,6 +65,27 @@ extension PamnotSyncEngine {
     }
     return SyncRecordCodec.record(
       for: entry.wire, base: store.systemFields(for: recordID), payloadAsset: payloadAsset, ink: entry.ink)
+  }
+
+  private func isCurrent(_ syncEngine: CKSyncEngine) -> Bool {
+    syncEngine === engine || syncEngine === sharedEngine
+  }
+
+  /// Zones gone from iCloud go to Dart as `removedZones`: for the shared database, lists whose
+  /// owner stopped sharing them or that this user left (`shared:<owner>:list-<id>`).
+  private func handleRemovedZones(_ zoneIDs: [CKRecordZone.ID], syncEngine: CKSyncEngine, shared: Bool) {
+    let kind: SyncZone.Kind = shared ? .shared : .privateZone
+    let removed = zoneIDs.map(SyncZone.name(of:)).filter { SyncZone.kind(of: $0) == kind }
+    guard !removed.isEmpty else { return }
+    deliver(["removedZones": removed]) {
+      if shared {
+        // Nothing can be sent there any more.
+        self.dropPending(inZones: Set(removed), engine: syncEngine)
+        self.store.removeOutbox(inZones: Set(removed))
+      } else {
+        try? self.store.saveKnownZones(self.store.knownZones().subtracting(removed))
+      }
+    }
   }
 
   private func handleAccountChange(_ change: CKSyncEngine.Event.AccountChange) {
@@ -89,7 +112,8 @@ extension PamnotSyncEngine {
     var sentKeys: [String] = []
     var adopted: [CKRecord] = []
     var superseded: [CKRecord.ID] = []
-    for modification in changes.modifications {
+    // Only Pamnot records; a zone's share record (`cloudkit.share`) is not one.
+    for modification in changes.modifications where SyncRef(recordID: modification.record.recordID) != nil {
       let record = modification.record
       switch store.outboxHolds(record) {
       case .none:
@@ -160,7 +184,9 @@ extension PamnotSyncEngine {
           if let server = failure.error.serverRecord { try? store.saveSystemFields(of: server) }
           retry.append(.saveRecord(recordID))
         }
-      case .zoneNotFound:
+      // A missing private zone is created again; a missing shared zone (the owner stopped sharing)
+      // never is: that record fails below, and the zone's removal reaches Dart on the next fetch.
+      case .zoneNotFound where SyncZone.kind(of: SyncZone.name(of: recordID.zoneID)) == .privateZone:
         missingZones.insert(recordID.zoneID.zoneName)
         retry.append(.saveRecord(recordID))
       case .unknownItem:

@@ -49,6 +49,10 @@ V3_SWIFT = [
     "PamnotSyncRecords.swift",
     "PamnotSyncEngineEvents.swift",
     "PamnotSyncBackground.swift",
+    "PamnotSyncEngineSharing.swift",
+    "PamnotSharePlugin.swift",
+    "PamnotShareSupport.swift",
+    "SceneDelegate.swift",
 ]
 
 # File name -> strings that must appear (after comments are removed).
@@ -100,6 +104,8 @@ REQUIRED = {
         "func fetchNow() async -> Bool",
         "func sendNow() async -> Bool",
         "store.saveBackgroundFlags(",
+        # Accepted shares (design §6) sync through a second engine on the shared database.
+        "sharedCloudDatabase",
     ],
     # The engine's events (split out to keep each file under 400 lines).
     "PamnotSyncEngineEvents.swift": [
@@ -156,6 +162,34 @@ REQUIRED = {
         ".noData",
         ".failed",
     ],
+    # List sharing (design §6): the system share sheet, private shares only, read-write
+    # participants, invitations accepted in the app, contacts picked one property at a time.
+    "PamnotSharePlugin.swift": [
+        '"app.pamnot/share"',
+        "CKShare(recordZoneID:",
+        "publicPermission = .none",
+        "CKFetchShareParticipantsOperation",
+        "CKAcceptSharesOperation",
+        "CNContactPickerViewController",
+        ".allowReadWrite",
+    ],
+    # The share sheet subclass and its delegate.
+    "PamnotShareSupport.swift": [
+        "UICloudSharingController",
+        "UICloudSharingControllerDelegate",
+    ],
+    # Leaving a shared list deletes its zone in the shared database only.
+    "PamnotSyncEngineSharing.swift": [
+        "extension PamnotSyncEngine",
+        "sharedCloudDatabase.modifyRecordZones(",
+        "func fetchShared() async",
+    ],
+    # Share invitations reach the app through the scene, at launch or while it runs.
+    "SceneDelegate.swift": [
+        "userDidAcceptCloudKitShareWith",
+        "cloudKitShareMetadata",
+        "PamnotSharePlugin.accept(",
+    ],
 }
 
 # File name -> {function name: strings its body must contain}.
@@ -187,6 +221,9 @@ FORBIDDEN = {
     "MeetingTranscription.swift": MEETING_FORBIDDEN + ["static func start("],
     # Silent pushes need no permission; the user is never asked for notifications here.
     "PamnotSyncBackground.swift": ["requestAuthorization"],
+    # No public link, no read-only public access, no address book access.
+    "PamnotSharePlugin.swift": ["CNContactStore", ".allowPublic", "publicPermission = .read"],
+    "PamnotShareSupport.swift": ["CNContactStore", ".allowPublic", "publicPermission = .read"],
 }
 
 # Runner.entitlements: the iCloud container and CloudKit (design §5.4).
