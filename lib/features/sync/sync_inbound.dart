@@ -197,6 +197,28 @@ class SyncInbox {
     return (lists: lists, tasks: tasks, forget: forget, shared: shared);
   }
 
+  /// A list received through a share is never a ready-made one here, so it
+  /// cannot be taken for this user's own list of the same id. It keeps the
+  /// place it has here; a new one goes after every list. The owner's place
+  /// for it is not this user's.
+  List<TaskList> _placeShared(List<TaskList> lists) {
+    final here = {for (final l in app.lists) l.id: l.order};
+    var next = app.lists.fold(0, (n, l) => l.order >= n ? l.order + 1 : n);
+    return [
+      for (final l in lists)
+        if (!ZoneRef.isSharedListId(l.id))
+          l
+        else
+          TaskList(
+            id: l.id,
+            name: l.name,
+            colorIndex: l.colorIndex,
+            icon: l.icon,
+            order: here[l.id] ?? next++,
+          ),
+    ];
+  }
+
   RemoteBatch _remoteBatch(
     Iterable<SyncRecord> records,
     Map<String, List<InkStroke>> inks,
@@ -228,7 +250,7 @@ class SyncInbox {
       }
     }
     return RemoteBatch(
-      lists: List<TaskList>.of(models.lists),
+      lists: _placeShared(models.lists),
       tasks: List<TaskItem>.of(models.tasks),
       notes: notes,
       reminders: List<Reminder>.of(models.reminders),
