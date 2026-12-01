@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../../features/sharing/matrix_filter.dart';
 import '../../l10n/strings.dart';
+import '../../models/task.dart';
 import '../../models/task_list.dart';
 import '../../state/app_controller.dart';
 import '../common/glass.dart';
@@ -32,12 +34,17 @@ class QuadrantBox extends StatefulWidget {
     required this.listId,
     required this.quadrant,
     this.scrollable = true,
+    this.onlyAssignedTo,
   });
 
   final AppController app;
   final String listId;
   final Quadrant quadrant;
   final bool scrollable;
+
+  /// The "Assigned to me" filter: when set, only the tasks assigned to this
+  /// user id are shown, counted and dragged among.
+  final String? onlyAssignedTo;
 
   @override
   State<QuadrantBox> createState() => _QuadrantBoxState();
@@ -88,18 +95,19 @@ class _QuadrantBoxState extends State<QuadrantBox> {
       return;
     }
     final y = MatrixDrag.pointer(d.offset).dy;
-    final open = _app.tasksIn(widget.listId, _q);
-    final others = [for (final t in open) if (t.id != id) t.id];
+    // The index is among all of the box's tasks, also those the filter hides.
+    final all = _app.tasksIn(widget.listId, _q);
+    final others = [for (final t in all) if (t.id != id) t.id];
     int? index;
     // Cards are in order top to bottom; the first whose middle is below the
-    // finger is the one to go before. Cards scrolled out of the box are not
-    // built and are skipped, which keeps that order.
-    for (final t in open) {
+    // finger is the one to go before. Cards scrolled out of the box (or
+    // filtered out) are not built and are skipped, which keeps that order.
+    for (final t in _shown(all)) {
       final box = _cardKeys[t.id]?.currentContext?.findRenderObject();
       if (box is! RenderBox || !box.attached || !box.hasSize) continue;
       final mid = box.localToGlobal(box.size.center(Offset.zero)).dy;
       if (y < mid) {
-        index = t.id == id ? open.indexOf(t) : others.indexOf(t.id);
+        index = t.id == id ? all.indexOf(t) : others.indexOf(t.id);
         break;
       }
     }
@@ -107,13 +115,16 @@ class _QuadrantBoxState extends State<QuadrantBox> {
     HapticFeedback.selectionClick();
   }
 
+  /// [tasks] as the filter shows them.
+  List<TaskItem> _shown(List<TaskItem> tasks) => onlyAssignedTo(tasks, widget.onlyAssignedTo);
+
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
     final t = Theme.of(context);
     final c = t.colorScheme;
-    final open = _app.tasksIn(widget.listId, _q);
-    final finished = _app.tasksIn(widget.listId, _q, done: true);
+    final open = _shown(_app.tasksIn(widget.listId, _q));
+    final finished = _shown(_app.tasksIn(widget.listId, _q, done: true));
     _cardKeys.removeWhere((id, _) => !open.any((t) => t.id == id));
 
     final header = Padding(

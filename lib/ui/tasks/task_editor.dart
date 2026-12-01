@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/dates.dart';
+import '../../features/features.dart';
+import '../../features/sharing/assignee_picker.dart';
+import '../../features/sharing/assignment.dart';
 import '../../l10n/strings.dart';
 import '../../models/task.dart';
 import '../../models/task_list.dart';
@@ -139,7 +142,11 @@ class _TaskEditorState extends State<TaskEditor> {
       Navigator.pop(context);
       return;
     }
-    final edited = _t.copyWith(title: title, notes: _notes.text.trim());
+    var edited = _t.copyWith(title: title, notes: _notes.text.trim());
+    // Moved to a list that is not shared: nobody is assigned there.
+    if (edited.listId != widget.task.listId) {
+      edited = assignmentAfterMove(edited, edited.listId, Features.of(context).shares);
+    }
     widget.app.upsertTask(edited);
     // An alarm needs no notification permission, but its fallback (a revoked alarm permission)
     // does: ask once if the app never has. A notification was asked for when its time was set.
@@ -301,6 +308,13 @@ class _TaskEditorState extends State<TaskEditor> {
                             }),
                           ),
                       ],
+                    ),
+                    // Only on a shared list; brings its own space above.
+                    AssigneePicker(
+                      listId: _t.listId,
+                      value: _t.assigneeId,
+                      onChanged: (id) =>
+                          setState(() => _t = withAssignee(_t, id, Features.of(context).shares.me)),
                     ),
                     const SizedBox(height: 16),
                     Text(s.priority, style: t.textTheme.labelLarge?.copyWith(color: c.onSurfaceVariant)),

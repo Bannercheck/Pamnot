@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../features/features.dart';
+import '../../features/sharing/matrix_filter.dart';
 import '../../models/task_list.dart';
 import '../../state/app_controller.dart';
 import '../../state/app_scope.dart';
@@ -19,18 +21,70 @@ import 'quadrant_box.dart';
 ///
 /// Keys: `list-tab-<id>`, `list-add`, `box-<quadrant>`, `box-add-<quadrant>`,
 /// `matrix-card-<taskId>`, `box-finished-<quadrant>`.
-class MatrixPage extends StatelessWidget {
+class MatrixPage extends StatefulWidget {
   const MatrixPage({super.key});
 
+  @override
+  State<MatrixPage> createState() => _MatrixPageState();
+}
+
+/// Turns "Assigned to me" ([assignedToMeOnly]) off when another list is
+/// selected.
+class _MatrixPageState extends State<MatrixPage> {
   static const _gap = 10.0;
 
   /// The smallest box height the 2×2 grid accepts (header plus a card).
   static const _minGridBox = 150.0;
 
+  AppController? _app;
+  String? _listId;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final app = AppScope.of(context);
+    if (identical(app, _app)) return;
+    _app?.removeListener(_onApp);
+    _app = app..addListener(_onApp);
+    _listId = app.currentListId;
+  }
+
+  void _onApp() {
+    final listId = _app?.currentListId;
+    if (listId == _listId) return;
+    _listId = listId;
+    assignedToMeOnly.value = false;
+  }
+
+  @override
+  void dispose() {
+    _app?.removeListener(_onApp);
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context, {Slice.tasks, Slice.lists, Slice.settings});
-    final listId = app.currentListId;
+    final shares = Features.of(context).shares;
+    return ListenableBuilder(
+      listenable: Listenable.merge([shares, assignedToMeOnly]),
+      builder: (context, _) {
+        final listId = app.currentListId;
+        final shared = shares.isShared(listId);
+        return _page(
+          context,
+          app,
+          listId,
+          shared: shared,
+          onlyAssignedTo: shared && assignedToMeOnly.value ? shares.me : null,
+        );
+      },
+    );
+  }
+
+  /// The page for [listId]; with [onlyAssignedTo] the boxes show only the
+  /// tasks assigned to that user.
+  Widget _page(BuildContext context, AppController app, String listId, {required bool shared, String? onlyAssignedTo}) {
     final bottom = scrollEndSpace(context);
 
     // In the single column the box is a sliver; its header row carries `box-<quadrant>`.
@@ -40,6 +94,7 @@ class MatrixPage extends StatelessWidget {
           listId: listId,
           quadrant: q,
           scrollable: scrollable,
+          onlyAssignedTo: onlyAssignedTo,
         );
 
     return Scaffold(
@@ -52,6 +107,12 @@ class MatrixPage extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, _gap),
                 child: ListTabs(app: app),
               ),
+              // "Assigned to me", only while a shared list is selected.
+              if (shared)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(12, 0, 12, _gap),
+                  child: Align(alignment: AlignmentDirectional.centerStart, child: AssignedToMeChip()),
+                ),
               Expanded(
                 child: LayoutBuilder(builder: (context, constraints) {
                   // The height check keeps a landscape phone from squeezing

@@ -3,6 +3,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/dates.dart';
+import '../../features/features.dart';
+import '../../features/sharing/assignee_avatar.dart';
+import '../../features/sharing/assignee_picker.dart';
 import '../../l10n/strings.dart';
 import '../../models/task.dart';
 import '../../models/task_list.dart';
@@ -117,6 +120,7 @@ class MatrixCard extends StatelessWidget {
       if (task.subtasks.isNotEmpty)
         _Meta(icon: Icons.checklist_rounded, text: '${task.subtasksDone}/${task.subtasks.length}'),
     ];
+    final assignee = _assignee(context, s, c);
     final radius = BorderRadius.circular(16);
     return Material(
       color: pastelAt(task.colorIndex).paper(t.brightness),
@@ -153,9 +157,16 @@ class MatrixCard extends StatelessWidget {
                           decorationColor: c.onSurfaceVariant,
                         ),
                       ),
-                      if (meta.isNotEmpty) ...[
+                      if (meta.isNotEmpty || assignee != null) ...[
                         const SizedBox(height: 4),
-                        Wrap(spacing: 10, runSpacing: 2, children: meta),
+                        // The assignee sits at the card's bottom right.
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Expanded(child: Wrap(spacing: 10, runSpacing: 2, children: meta)),
+                            if (assignee != null) ...[const SizedBox(width: 8), assignee],
+                          ],
+                        ),
                       ],
                     ],
                   ),
@@ -166,6 +177,24 @@ class MatrixCard extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// Who the task is assigned to, on a shared list: their avatar, read as
+  /// "Assigned to: name"; a neutral person icon when they are no longer in
+  /// the list. Null when no one is assigned or the list is not shared.
+  Widget? _assignee(BuildContext context, S s, ColorScheme c) {
+    final id = task.assigneeId;
+    if (id == null || id.isEmpty) return null;
+    final info = Features.of(context).shares.infoFor(task.listId);
+    if (info == null) return null;
+    final p = info.assignable.where((p) => p.id == id).firstOrNull;
+    if (p == null) {
+      return Semantics(
+        label: s.assignee,
+        child: Icon(Icons.person_outline_rounded, size: 20, color: c.onSurfaceVariant),
+      );
+    }
+    return Semantics(label: s.assignedTo(p.name), child: AssigneeAvatar(participant: p));
   }
 }
 
@@ -248,6 +277,7 @@ Future<void> showCardMenu(BuildContext context, AppController app, TaskItem task
 Future<void> pickListAndMove(BuildContext context, AppController app, TaskItem task) async {
   final s = S.of(context);
   final m = ScaffoldMessenger.of(context);
+  final shares = Features.of(context).shares;
   final current = app.tasks.where((t) => t.id == task.id).firstOrNull?.listId ?? task.listId;
   final target = await showModalBottomSheet<TaskList>(
     context: context,
@@ -297,6 +327,12 @@ Future<void> pickListAndMove(BuildContext context, AppController app, TaskItem t
   );
   if (target == null) return;
   app.moveTask(task.id, listId: target.id);
+  // Nobody is assigned on a list that is not shared.
+  final moved = app.tasks.where((t) => t.id == task.id).firstOrNull;
+  if (moved != null) {
+    final cleared = assignmentAfterMove(moved, target.id, shares);
+    if (!identical(cleared, moved)) app.upsertTask(cleared);
+  }
   m.hideCurrentSnackBar();
   m.showSnackBar(SnackBar(content: Text(s.movedTo(target.name))));
 }
