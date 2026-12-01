@@ -15,6 +15,8 @@ import 'features/features.dart';
 import 'features/meetings/meeting_engine.dart';
 import 'features/overdue/overdue_inbox.dart';
 import 'features/overdue/overdue_notice.dart';
+import 'features/sync/sync_bridge.dart';
+import 'features/sync/sync_startup.dart';
 import 'prediction/word_predictor.dart';
 import 'services/alarm_scheduler.dart';
 import 'services/calendar/device_calendar_source.dart';
@@ -65,9 +67,17 @@ Future<void> main() async {
   _listenForOverdueDone(controller, overdueInbox);
   // Building the engine asks for nothing; the microphone waits for "Start
   // listening".
-  final features = Features(app: controller, meetingEngine: createMeetingEngine());
-  runApp(PamnotApp(controller: controller, features: features, overdueInbox: overdueInbox));
-  unawaited(features.meetings.load().catchError((Object e) => debugPrint('Meetings unreadable: ${e.runtimeType}')));
+  // Building the sync bridge calls nothing; its sync index and conflict log
+  // are read when sync starts.
+  final features = Features(app: controller, meetingEngine: createMeetingEngine(), syncBridge: createSyncBridge());
+  // Sync waits for the meetings: before they are read the list looks empty.
+  final meetingsRead = features.meetings.load().then((_) => true, onError: (Object e) {
+    debugPrint('Meetings unreadable: ${e.runtimeType}');
+    return false;
+  });
+  runApp(PamnotApp(controller: controller, features: features, overdueInbox: overdueInbox, syncReady: meetingsRead));
+  // iCloud sync starts after the first frame, never delaying it.
+  unawaited(startSyncAfterFirstFrame(features.sync, meetingsRead));
   unawaited(applyOverdueInbox(controller, overdueInbox));
 
   // Everything below is off the critical path to the first frame.

@@ -368,6 +368,44 @@ void main() {
     app.dispose();
   });
 
+  test('toplantılar okunamadıysa anahtar açılınca da eşitleme başlamaz, toplantılar silinmez', () async {
+    final d = await Device.boot(clock: now);
+    d.meetings.applyRemote([Meeting(id: 'm1', title: 'T', startedAt: created, locale: 'tr_TR', updatedAt: created)], {});
+    await d.meetings.flush();
+    await d.sync.start();
+    d.meetings.dispose();
+    d.sync.dispose();
+    final meetingKeys = d.bridge.pushed.where((r) => r.type == RecordType.meeting).map((r) => r.key).toSet();
+    expect(meetingKeys, isNotEmpty);
+    // Restart: the meetings document cannot be read.
+    final store = _UnreadableMeetings(d.store.data);
+    final app = AppController(store: store, scheduler: NoopScheduler(), clock: now, saveDelay: Duration.zero);
+    await app.load();
+    final meetings = MeetingsController(store: store, now: now);
+    await expectLater(meetings.load(), throwsA(isA<StateError>()));
+    final sync = SyncController(
+      app: app,
+      meetings: meetings,
+      bridge: d.bridge,
+      index: RecordIndex(store, now: now),
+      conflicts: ConflictLog(store),
+      clock: now,
+      debounce: const Duration(milliseconds: 40),
+    );
+    d.bridge.calls.clear();
+    final pushedBefore = d.bridge.pushed.length;
+    await sync.setEnabled(false);
+    await sync.setEnabled(true);
+    await sync.onResume();
+    await sync.syncNow();
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(d.bridge.calls.where((c) => c == 'push' || c == 'erase' || c == 'take'), isEmpty);
+    expect(d.bridge.pushed.length, pushedBefore);
+    sync.dispose();
+    meetings.dispose();
+    app.dispose();
+  });
+
   test('30 günü geçen silme işaretleri start\'ta erase edilir', () async {
     final d = await boot();
     d.addTask('a1');
@@ -393,4 +431,15 @@ void main() {
     await d.sync.start();
     expect(d.bridge.erased, isEmpty);
   });
+}
+
+/// A store whose meetings document cannot be read.
+class _UnreadableMeetings extends MemoryStore {
+  _UnreadableMeetings(super.data);
+
+  @override
+  Future<String?> read(String key) {
+    if (key == MeetingsController.storeKey) throw StateError('unreadable');
+    return super.read(key);
+  }
 }

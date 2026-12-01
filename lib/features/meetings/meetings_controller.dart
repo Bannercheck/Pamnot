@@ -46,6 +46,11 @@ class MeetingsController extends ChangeNotifier {
   /// Newest first.
   UnmodifiableListView<Meeting> get meetings => UnmodifiableListView(_meetings);
 
+  /// True once [load] has read the stored meetings. Until then the list is
+  /// empty only because nothing was read, so sync must not send it.
+  bool get loaded => _loaded;
+  bool _loaded = false;
+
   /// Reads the stored meetings. A corrupt document means no meetings; a
   /// corrupt item is skipped. A meeting left open (the app stopped while
   /// listening) is closed with the start of its last paragraph as its
@@ -79,6 +84,7 @@ class MeetingsController extends ChangeNotifier {
     _meetings
       ..clear()
       ..addAll(loaded);
+    _loaded = true;
     _sort();
     if (repaired) _changed();
     _notify();
