@@ -65,6 +65,13 @@ class SyncController extends ChangeNotifier {
   /// sharing feature. Unset, no list of this user counts as shared.
   bool Function(String listId)? isListShared;
 
+  /// Completes once the sharing feature read its share documents; set by
+  /// the app (final fix F2). A batch is applied only after it: before, a
+  /// list this user shares would count as unshared. When reading failed,
+  /// whether a list of this user is shared is not known.
+  Future<void>? sharesLoaded;
+  bool _sharesKnown = true;
+
   /// At most this many batches are taken in one round.
   static const _maxBatches = 1000;
 
@@ -78,7 +85,7 @@ class SyncController extends ChangeNotifier {
     conflicts: conflicts,
     clock: clock,
     saved: _saved,
-    listShared: (id) => isListShared?.call(id) ?? false,
+    listShared: (id) => _sharesKnown ? (isListShared?.call(id) ?? false) : null,
   );
 
   SyncState _state = SyncState.off;
@@ -279,6 +286,15 @@ class SyncController extends ChangeNotifier {
       _quota = true;
     } else if (b.sent.isNotEmpty) {
       _quota = false;
+    }
+    if (sharesLoaded case final loading?) {
+      try {
+        await loading;
+        _sharesKnown = true;
+      } on Object catch (e) {
+        debugPrint('Sync: share state unknown: ${e.runtimeType}');
+        _sharesKnown = false;
+      }
     }
     final result = await _inbox.apply(b, collectLocal: _outbox.collect);
     _saved.catchingUp.addAll(result.newSharedZones);

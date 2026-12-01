@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pamnot/features/sync/sync_bridge.dart';
 import 'package:pamnot/features/sync/zone_ref.dart';
@@ -230,6 +232,48 @@ void main() {
       expect(d.app.tasks.singleWhere((t) => t.id == 'st1').listId, 'shared:own1:L1');
       final copy = d.sync.conflicts.copies.singleWhere((c) => c.key == 'task:st1');
       expect(TaskItem.fromJson(copy.payload.cast<String, Object?>()).title, 'Taşındı');
+    });
+  });
+
+  group('F2 (son düzeltme): paylaşım durumu yüklenmeden gelen toplu iş', () {
+    test('toplu iş paylaşım belgeleri okunana kadar bekler; kendi paylaşılan listesinden gelen kayıt bekler', () async {
+      final d = await synced();
+      var loaded = false;
+      final shares = Completer<void>();
+      d.sync
+        ..isListShared = ((id) => loaded && id == 'home')
+        ..sharesLoaded = shares.future;
+      env.clock = env.clock.add(const Duration(minutes: 1));
+      d.bridge.inbox.add(batchOf('t1', [taskIn('home', 'a1', at: env.clock, title: 'Katılımcı')]));
+      final round = d.sync.syncNow();
+      await d.settle();
+      loaded = true;
+      shares.complete();
+      await round;
+      await d.settle();
+      expectLocalKept(d);
+      expect(d.sync.conflicts.copies, isEmpty);
+    });
+
+    test('paylaşım belgeleri okunamazsa kendi listeleri arasındaki geçiş de bekler', () async {
+      final d = await synced();
+      final shares = Completer<void>()..future.ignore();
+      shares.completeError(StateError('unreadable'));
+      d.sync
+        ..isListShared = ((id) => false)
+        ..sharesLoaded = shares.future;
+      env.clock = env.clock.add(const Duration(minutes: 1));
+      d.bridge.inbox.add(batchOf('t1', [taskIn('home', 'a1', at: env.clock, title: 'Taşındı')]));
+      await d.sync.syncNow();
+      await d.settle();
+      expectLocalKept(d);
+      expect(d.bridge.pushed, isEmpty);
+
+      // The tombstone of the move in 'work' comes: it moves.
+      d.bridge.inbox.add(batchOf('t2', [taskIn('work', 'a1', at: env.clock, deleted: true)]));
+      await d.sync.syncNow();
+      await d.settle();
+      expect(d.app.tasks.singleWhere((t) => t.id == 'a1').listId, 'home');
     });
   });
 }

@@ -94,14 +94,18 @@ Future<void> main() async {
     return false;
   });
   runApp(PamnotApp(controller: controller, features: features, overdueInbox: overdueInbox, syncReady: meetingsRead));
-  // iCloud sync starts after the first frame, never delaying it.
-  unawaited(startSyncAfterFirstFrame(features.sync, meetingsRead));
-  unawaited(applyOverdueInbox(controller, overdueInbox));
+  // Incoming batches wait for the share documents: before they are read a
+  // shared list of this user looks unshared (final fix F2).
+  final featuresRead = features.load();
+  features.sync.sharesLoaded = featuresRead;
   unawaited(
-    features.load().catchError((Object e) {
+    featuresRead.catchError((Object e) {
       debugPrint('Share documents unreadable: ${e.runtimeType}');
     }),
   );
+  // iCloud sync starts after the first frame, never delaying it.
+  unawaited(startSyncAfterFirstFrame(features.sync, meetingsRead));
+  unawaited(applyOverdueInbox(controller, overdueInbox));
 
   // Everything below is off the critical path to the first frame.
   // The motivation lines join the first sync, once the first frame is out.
