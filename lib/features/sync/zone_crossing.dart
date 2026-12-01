@@ -11,19 +11,27 @@ import 'zone_ref.dart';
 /// go to the conflict log).
 enum Crossing { move, wait, take }
 
+/// Whether [zone] is one nobody else sees: this user's own zone outside a
+/// list, or of a list known to be unshared ([listShared] is null when that
+/// is not known). Only this account's devices write to it, so a live record
+/// in it is trusted.
+bool zoneClosed(ZoneRef zone, bool? Function(String listId) listShared) {
+  final listId = zone.localListId;
+  return !zone.isShared && (listId == null || listShared(listId) == false);
+}
+
 /// Whether the live record [r] moves [entry], its record here, to the zone
-/// it came in (fifth final fix wave F1, final fix F1). Others in a shared
-/// zone are not trusted. Between two zones of this user that nobody else
-/// can write to it moves at once. Otherwise it moves only once the
-/// tombstone in the zone it is in here was seen: in [dropped] (this batch's
-/// tombstones by record key and zone), or seen earlier and not older than
-/// the version here. That is a move by this account's other device; out of
-/// a zone nobody else sees into one others see, it is taken as it came
-/// ([Crossing.take]), so nothing unshared goes there. Without the tombstone
-/// it waits ([Crossing.wait]). [listShared] tells whether this user shares
-/// their own list; null when that is not known (the share documents could
-/// not be read): such a list counts as shared for waiting and as unshared
-/// for taking.
+/// it came in (seventh final fix wave F1/F2). Others in a zone they see
+/// are not trusted. Into a zone nobody else sees it moves at once, from
+/// any zone. Into a zone others see it moves only once the tombstone in
+/// the zone it is in here was seen: in [dropped] (this batch's tombstones
+/// by record key and zone), or seen earlier and not older than the version
+/// here. That is a move by this account's other device; it is taken as it
+/// came ([Crossing.take]): nothing here is merged into it, the version here
+/// goes to the conflict log. Without the tombstone it waits
+/// ([Crossing.wait]). [listShared] tells whether this user shares their
+/// own list; null when that is not known (the share documents could not be
+/// read): such a list counts as one others see.
 Crossing crossingOf(
   SyncRecord r,
   IndexEntry? entry,
@@ -32,17 +40,10 @@ Crossing crossingOf(
   bool? Function(String listId) listShared,
 ) {
   if (r.deleted || entry == null || entry.deleted || entry.zone == r.zone) return Crossing.move;
-  bool open(ZoneRef z, {required bool unknown}) {
-    final listId = z.localListId;
-    return z.isShared || (listId != null && (listShared(listId) ?? unknown));
-  }
-
-  final from = entry.zone, to = r.zone;
-  if (!open(from, unknown: true) && !open(to, unknown: true)) return Crossing.move;
+  if (zoneClosed(r.zone, listShared)) return Crossing.move;
   final key = recordKey(r.type, r.id);
-  final movedAt = saved.movedAt(key, from);
+  final movedAt = saved.movedAt(key, entry.zone);
   final seen =
-      (dropped[key]?.contains(from) ?? false) || (movedAt != null && !movedAt.isBefore(entry.updatedAt));
-  if (!seen) return Crossing.wait;
-  return open(to, unknown: true) && !open(from, unknown: false) ? Crossing.take : Crossing.move;
+      (dropped[key]?.contains(entry.zone) ?? false) || (movedAt != null && !movedAt.isBefore(entry.updatedAt));
+  return seen ? Crossing.take : Crossing.wait;
 }

@@ -76,6 +76,9 @@ void main() {
       ]));
       await d.sync.syncNow();
       expect(d.app.tasks.singleWhere((t) => t.id == 'st1').listId, 'home');
+      // Seventh final fix wave F1: the shared version here, which differs,
+      // is in the conflict log.
+      expect(d.sync.conflicts.copies.where((c) => c.key == 'task:st1'), hasLength(1));
       d.bridge.pushed.clear();
       return d;
     }
@@ -91,7 +94,7 @@ void main() {
       expect(t.listId, 'home');
       expect(t.title, 'Taşındı');
       expect(d.sync.index['task:st1']!.zone, const ZoneRef.private('list-home'));
-      expect(d.sync.conflicts.copies.where((c) => c.key == 'task:st1'), hasLength(1));
+      expect(d.sync.conflicts.copies.where((c) => c.key == 'task:st1'), hasLength(2));
       expect(d.bridge.pushed, isEmpty);
 
       // The first device's tombstone for the copy that came back changes nothing here.
@@ -110,8 +113,9 @@ void main() {
       final t = d.app.tasks.singleWhere((t) => t.id == 'st1');
       expect(t.listId, 'home');
       expect(t.title, 'Taşındı');
-      // Parked: the tombstone in 'home' never comes, so it waits.
-      expect(d.sync.conflicts.copies, isEmpty);
+      // Parked: the tombstone in 'home' never comes, so it waits (only the
+      // copy of the move is in the log).
+      expect(d.sync.conflicts.copies, hasLength(1));
 
       // A later tombstone in its own zone replaces the parked version.
       env.clock = env.clock.add(const Duration(minutes: 1));

@@ -39,6 +39,12 @@ void main() {
     expect(d.bridge.pushed.where((r) => r.zone != const ZoneRef.private('list-work')), isEmpty);
   }
 
+  /// The clean version here went to the conflict log when it was taken.
+  void expectLoggedLocal(Device d) {
+    final copy = d.sync.conflicts.copies.singleWhere((c) => c.key == 'task:a1');
+    expect(TaskItem.fromJson(copy.payload.cast<String, Object?>()).title, 'Yerel');
+  }
+
   group('F1: paylaşılan bölgeden gelen kayıt, paylaşılmayan özel listedeki görevi almaz', () {
     test('temiz yerel görev: bekler, yerel kalır, hiçbir şey gönderilmez; 30 gün sonra çakışma günlüğüne', () async {
       final d = await synced();
@@ -119,7 +125,8 @@ void main() {
         expect(t.listId, 'shared:own1:L1');
         expect(t.title, 'Taşındı');
         expect(d.sync.index['task:a1']!.zone, const ZoneRef.shared('own1', 'list-L1'));
-        expect(d.sync.conflicts.copies, isEmpty);
+        // Seventh final fix wave F1: taken, the version here is in the log.
+        expectLoggedLocal(d);
         expect(d.bridge.pushed, isEmpty);
       });
     }
@@ -152,7 +159,7 @@ void main() {
       expect(t.title, 'Taşındı');
       expect(d.sync.index['task:a1']!.zone, const ZoneRef.shared('own1', 'list-L1'));
       expect(d.sync.index['task:a1']!.deleted, isFalse);
-      expect(d.sync.conflicts.copies, isEmpty);
+      expectLoggedLocal(d);
       expect(d.bridge.pushed, isEmpty);
     });
 
@@ -199,39 +206,42 @@ void main() {
       return d;
     }
 
-    test('paylaşılan → özel, canlı kayıt önce gelir: silme işareti gelene kadar bekler, sonra taşınır', () async {
+    test('paylaşılan → özel, canlı kayıt önce gelir: silme işareti beklenmeden hemen taşınır (yedinci dalga F1)',
+        () async {
       final d = await inShared();
       env.clock = env.clock.add(const Duration(minutes: 5));
       d.bridge.inbox.add(batchOf('t1', [taskIn('home', 'st1', at: env.clock, title: 'Taşındı')]));
-      await d.sync.syncNow();
-      expect(d.app.tasks.singleWhere((t) => t.id == 'st1').listId, 'shared:own1:L1');
-      expect(d.sync.index['task:st1']!.zone, const ZoneRef.shared('own1', 'list-L1'));
-
-      d.bridge.inbox.add(batchOf('t2', [sharedTombstone('own1', 'L1', 'st1', env.clock)]));
       await d.sync.syncNow();
       await d.settle();
       final t = d.app.tasks.singleWhere((t) => t.id == 'st1');
       expect(t.listId, 'home');
       expect(t.title, 'Taşındı');
       expect(d.sync.index['task:st1']!.zone, const ZoneRef.private('list-home'));
-      expect(d.sync.conflicts.copies, isEmpty);
-      expect(d.bridge.pushed, isEmpty);
+      // The shared version here differed: it is in the conflict log.
+      final copy = d.sync.conflicts.copies.singleWhere((c) => c.key == 'task:st1');
+      expect(TaskItem.fromJson(copy.payload.cast<String, Object?>()).title, 'Ortak görev');
+
+      // The tombstone that comes later changes nothing.
+      d.bridge.inbox.add(batchOf('t2', [sharedTombstone('own1', 'L1', 'st1', env.clock)]));
+      await d.sync.syncNow();
+      await d.settle();
+      expect(d.app.tasks.singleWhere((t) => t.id == 'st1').listId, 'home');
+      expect(d.bridge.pushed.where((r) => r.zone.isShared && !r.deleted), isEmpty);
     });
 
-    test('silme işareti hiç gelmezse bekleyen kayıt 30 gün sonra çakışma günlüğüne gider; yerel kalır', () async {
+    test('silme işareti hiç gelmezse de taşınmış kalır; 30 gün sonra günlüğe başka kopya düşmez', () async {
       final d = await inShared();
       env.clock = env.clock.add(const Duration(minutes: 5));
       d.bridge.inbox.add(batchOf('t1', [taskIn('home', 'st1', at: env.clock, title: 'Taşındı')]));
       await d.sync.syncNow();
-      expect(d.sync.conflicts.copies, isEmpty);
+      expect(d.sync.conflicts.copies, hasLength(1));
 
       env.clock = env.clock.add(const Duration(days: 31));
       d.bridge.inbox.add(batchOf('t2', [sharedList('own1', 'L1')]));
       await d.sync.syncNow();
       await d.settle();
-      expect(d.app.tasks.singleWhere((t) => t.id == 'st1').listId, 'shared:own1:L1');
-      final copy = d.sync.conflicts.copies.singleWhere((c) => c.key == 'task:st1');
-      expect(TaskItem.fromJson(copy.payload.cast<String, Object?>()).title, 'Taşındı');
+      expect(d.app.tasks.singleWhere((t) => t.id == 'st1').listId, 'home');
+      expect(d.sync.conflicts.copies, hasLength(1));
     });
   });
 

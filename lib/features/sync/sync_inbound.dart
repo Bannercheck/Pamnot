@@ -134,15 +134,33 @@ class SyncInbox {
       if (r.deleted) (dropped[recordKey(r.type, r.id)] ??= {}).add(r.zone);
     }
     Crossing crossing(SyncRecord r) => crossingOf(r, index[recordKey(r.type, r.id)], dropped, saved, listShared);
+    bool closed(ZoneRef z) => zoneClosed(z, listShared);
+    // Keys with a live record in a zone nobody else sees: it wins over
+    // every live record of them from a zone others see (seventh final fix
+    // wave F1), which goes to the conflict log.
+    final closedLive = {
+      for (final r in decoded.records)
+        if (!r.deleted && closed(r.zone) && _refusal(r) == null) recordKey(r.type, r.id),
+    };
+    bool overruled(SyncRecord r) => !r.deleted && !closed(r.zone) && closedLive.contains(recordKey(r.type, r.id));
     // A record moved to another zone: its tombstone in the zone it left
     // never deletes it (Final fix F1).
-    final liveZone = latestLive(decoded.records, refused: (r) => _refusal(r) != null || crossing(r) == Crossing.wait);
+    final liveZone = latestLive(
+      decoded.records,
+      refused: (r) => overruled(r) || _refusal(r) != null || crossing(r) == Crossing.wait,
+    );
     for (final r in decoded.records) {
       final key = recordKey(r.type, r.id);
       final live = r.deleted ? liveZone[key] : null;
       if (live != null && live.zone != r.zone) {
         debugPrint('Sync tombstone of a moved record ignored: $key');
         saved.sawLeave(key, r);
+        continue;
+      }
+      if (overruled(r)) {
+        debugPrint('Sync record overruled by its record in an unshared zone: $key');
+        keepCopy(key, r.type, index[key]?.updatedAt ?? r.updatedAt, r.updatedAt, r.payload);
+        if (park[key]?.zone == r.zone) park.remove(key);
         continue;
       }
       if (r.type == RecordType.task && !r.deleted && !zones.contains(r.zone) && !lists.contains(r.zone.localListId)) {
@@ -178,7 +196,14 @@ class SyncInbox {
         }
         switch (crossing(r)) {
           case Crossing.move:
-            break;
+            // Into a zone nobody else sees, out of one others see: a clean
+            // version here that differs goes to the conflict log.
+            if (!entry.dirty && !closed(entry.zone)) {
+              final here = _localRecord(r.type, r.id, snap[key], entry);
+              if (here != null && !samePayload(here.payload, r.payload)) {
+                keepCopy(key, r.type, here.updatedAt, r.updatedAt, here.payload);
+              }
+            }
           case Crossing.wait:
             debugPrint('Sync record waits for the tombstone of its move: $key');
             park[key] = r;
@@ -186,9 +211,10 @@ class SyncInbox {
             continue;
           case Crossing.take:
             // Moved by this account's other device into a zone others see:
-            // taken as it came; an unsent edit here is never merged into it
-            // (it would go there), it is kept as a conflict copy.
-            final mine = entry.dirty ? _localRecord(r.type, r.id, snap[key], entry) : null;
+            // taken as it came; nothing here is merged into it (it would go
+            // there), the version here, sent or not, is kept as a conflict
+            // copy.
+            final mine = _localRecord(r.type, r.id, snap[key], entry);
             if (mine != null) {
               debugPrint('Sync record moved as it came: $key');
               keepCopy(key, r.type, mine.updatedAt, r.updatedAt, mine.payload);

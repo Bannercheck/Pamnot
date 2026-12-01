@@ -44,6 +44,9 @@ MergeResult mergeRecords(SyncRecord local, SyncRecord remote) {
   return MergeResult(record: record, winner: kind, loser: _lostLocal(local, record, localWins));
 }
 
+/// Whether two record payloads hold the same content.
+bool samePayload(Map<String, Object?> a, Map<String, Object?> b) => _deepEquals(a, b);
+
 /// [local] when the result drops content it held; null otherwise.
 SyncRecord? _lostLocal(SyncRecord local, SyncRecord result, bool localWins) {
   // The local version is the base of the result: nothing of it is lost.
