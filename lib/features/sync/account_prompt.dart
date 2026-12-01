@@ -5,7 +5,9 @@ import 'sync_controller.dart';
 
 /// Asks "upload this device's data to the new account?" once, wherever the
 /// user is in the app, whenever [sync] waits for that answer. No is the
-/// default; tapping outside or going back does not close the dialog.
+/// default; tapping outside or going back does not close the dialog. When
+/// the answer cannot be carried out, the dialog closes and is not shown
+/// again until the next launch (sync keeps waiting for the answer).
 class SyncAccountPrompt extends StatefulWidget {
   const SyncAccountPrompt({super.key, required this.sync, required this.navigatorKey, required this.child});
 
@@ -23,6 +25,10 @@ class SyncAccountPrompt extends StatefulWidget {
 class _SyncAccountPromptState extends State<SyncAccountPrompt> {
   /// True from the moment the dialog is due until its answer is handled.
   bool _open = false;
+
+  /// An answer failed: asked again at the next launch, not now (an answer
+  /// that keeps failing must not keep the app behind the dialog).
+  bool _deferred = false;
 
   @override
   void initState() {
@@ -48,7 +54,7 @@ class _SyncAccountPromptState extends State<SyncAccountPrompt> {
   }
 
   void _check() {
-    if (_open || !widget.sync.accountPrompt) return;
+    if (_open || _deferred || !widget.sync.accountPrompt) return;
     _open = true;
     WidgetsBinding.instance
       ..addPostFrameCallback((_) => _ask())
@@ -83,9 +89,11 @@ class _SyncAccountPromptState extends State<SyncAccountPrompt> {
       await widget.sync.answerAccountPrompt(upload: upload);
       if (!upload) messenger?.showSnackBar(SnackBar(content: Text(s.syncArchived)));
     } catch (e) {
-      // The question stays and is asked again below: sync waits for it.
+      // The question stays and sync waits for it; it is asked again at the
+      // next launch.
       debugPrint('Account answer failed: ${e.runtimeType}');
-      messenger?.showSnackBar(SnackBar(content: Text(s.syncError)));
+      _deferred = true;
+      messenger?.showSnackBar(SnackBar(content: Text(s.syncAccountAnswerFailed)));
     } finally {
       _open = false;
       if (mounted) _check();

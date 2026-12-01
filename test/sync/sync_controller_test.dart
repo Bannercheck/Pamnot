@@ -112,7 +112,9 @@ void main() {
     expect(d.bridge.pushed.firstWhere((r) => r.key == 'task:a1').payload['title'], 'değişti 3');
   });
 
-  test('RF3: liste değiştiren görev yeni bölgeye push, eski bölgede erase', () async {
+  // Final fix (F6): the old zone gets a tombstone, not an erase, so the
+  // people a list is shared with lose the copy too.
+  test('RF3: liste değiştiren görev yeni bölgeye push, eski bölgeye silme işareti', () async {
     final d = await boot();
     final t = d.addTask('a1');
     await d.sync.start();
@@ -120,8 +122,11 @@ void main() {
     d.app.upsertTask(t.copyWith(listId: 'home'));
     await d.settle();
     expect(keys(d.bridge.pushed), {'task:a1'});
-    expect(d.bridge.pushed.single.zone, const ZoneRef.private('list-home'));
-    expect(d.bridge.erased, [(type: RecordType.task, id: 'a1', zone: const ZoneRef.private('list-work'))]);
+    expect(d.bridge.pushed.first.zone, const ZoneRef.private('list-home'));
+    expect(d.bridge.pushed.first.deleted, isFalse);
+    expect(d.bridge.pushed.last.zone, const ZoneRef.private('list-work'));
+    expect(d.bridge.pushed.last.deleted, isTrue);
+    expect(d.bridge.erased, isEmpty);
   });
 
   test('RF3: yalnız mürekkebi değişen not assetPath ile push edilir', () async {

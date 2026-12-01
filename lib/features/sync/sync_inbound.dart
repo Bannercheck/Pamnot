@@ -18,6 +18,7 @@ import 'sync_bridge.dart';
 import 'sync_files.dart';
 import 'sync_outbound.dart';
 import 'sync_record.dart';
+import 'sync_saved_state.dart';
 import 'zone_ref.dart';
 
 /// Above this many payload characters a batch is decoded off the UI isolate.
@@ -45,13 +46,27 @@ Decoded _decode((List<Map<String, Object?>>, DateTime) args) => decodeBatch(args
 
 /// What applying one batch left for the caller.
 class InboundResult {
-  const InboundResult({this.repush = const {}, this.removedShared = const [], this.tasksBefore});
+  const InboundResult({
+    this.repush = const {},
+    this.removedShared = const [],
+    this.removedPrivate = const [],
+    this.retombstone = const {},
+    this.tasksBefore,
+  });
 
   /// Records whose merged or local version iCloud has to get.
   final Set<String> repush;
 
   /// Shared zones that disappeared, by [ZoneRef.toString].
   final List<String> removedShared;
+
+  /// This account's own zones that disappeared (deleted from another
+  /// device), by [ZoneRef.toString]. Nothing was removed here.
+  final List<String> removedPrivate;
+
+  /// Records that came back into a zone this device moved them out of,
+  /// with that zone: a tombstone has to go there again.
+  final Map<String, ZoneRef> retombstone;
 
   /// The tasks before the batch, when it changed tasks or lists.
   final List<TaskItem>? tasksBefore;
@@ -66,6 +81,7 @@ class SyncInbox {
     required this.index,
     required this.conflicts,
     required this.clock,
+    required this.saved,
   });
 
   final AppController app;
@@ -74,11 +90,18 @@ class SyncInbox {
   final ConflictLog conflicts;
   final DateTime Function() clock;
 
-  /// Applies the records, server versions and removed zones of [batch].
-  /// [collectLocal] runs right before the merge, after the last await, so
-  /// every local change is in the index when it is compared.
+  /// Holds the records waiting for their list ([SyncSavedState.parked]) and
+  /// the zones records left ([SyncSavedState.left]); saved by the caller.
+  final SyncSavedState saved;
+
+  /// Applies the records, server versions and removed zones of [batch],
+  /// with the records parked earlier first. A task whose list is not here
+  /// (its list record comes in a later batch) is parked, never put in
+  /// another list. [collectLocal] runs right before the merge, after the
+  /// last await, so every local change is in the index when it is compared.
   Future<InboundResult> apply(IncomingBatch batch, {required void Function() collectLocal}) async {
-    final wires = [...batch.records, ...batch.conflicts];
+    final parked = List.of(saved.parked);
+    final wires = [...parked, ...batch.records, ...batch.conflicts];
     final decoded = wires.isEmpty ? const Decoded([], []) : await decodeIncoming(wires, clock());
     for (final r in decoded.rejected) {
       debugPrint('Sync record rejected: ${r.key} ${r.code}');
@@ -97,9 +120,51 @@ class SyncInbox {
     final apply = <String, SyncRecord>{};
     final repush = <String>{};
     final copies = <ConflictCopy>[];
+    final retombstone = <String, ZoneRef>{};
+    final park = <String, SyncRecord>{};
+    // The lists a task can go to: those here and those arriving now.
+    final lists = {
+      for (final l in app.lists) l.id,
+      for (final r in decoded.records)
+        if (r.type == RecordType.list && !r.deleted) ?r.zone.localListId,
+    }..removeAll({
+        for (final r in decoded.records)
+          if (r.type == RecordType.list && r.deleted) ?r.zone.localListId,
+        for (final z in zones) ?z.localListId,
+      });
     for (final r in decoded.records) {
       final key = recordKey(r.type, r.id);
+      if (r.type == RecordType.task && !r.deleted && !zones.contains(r.zone) && !lists.contains(r.zone.localListId)) {
+        park[key] = r;
+        continue;
+      }
+      // A later version replaces a parked one.
+      park.remove(key);
       final entry = index[key];
+      if (entry != null && !entry.deleted && entry.zone != r.zone) {
+        // The record lives in another zone here. A tombstone from the zone
+        // it left is not a deletion of it; a copy that came back into a
+        // zone this device moved it out of is refused (kept as a conflict
+        // copy) and the tombstone goes there again.
+        if (r.deleted) {
+          debugPrint('Sync tombstone from a left zone ignored: $key');
+          continue;
+        }
+        if (saved.left[key]?.containsKey(r.zone.toString()) ?? false) {
+          debugPrint('Sync record refused: $key is no longer in its zone');
+          copies.add(ConflictCopy(
+            key: key,
+            type: r.type,
+            at: clock().toUtc(),
+            localUpdatedAt: entry.updatedAt,
+            remoteUpdatedAt: r.updatedAt,
+            payload: r.payload,
+          ));
+          apply.remove(key);
+          retombstone[key] = r.zone;
+          continue;
+        }
+      }
       final local = entry == null || !entry.dirty ? null : _localRecord(r.type, r.id, snap[key], entry);
       if (local == null) {
         apply[key] = r;
@@ -131,6 +196,10 @@ class SyncInbox {
     }
 
     final gone = _removeZones(zones, apply, repush);
+    park.removeWhere((_, r) => zones.contains(r.zone));
+    saved.parked
+      ..clear()
+      ..addAll([for (final r in park.values) r.toWire()]);
     final rb = _remoteBatch(apply.values, inks, gone.lists, gone.tasks);
     final removedMeetings = {
       for (final r in apply.values)
@@ -158,7 +227,13 @@ class SyncInbox {
     for (final c in copies) {
       await conflicts.add(c);
     }
-    return InboundResult(repush: repush, removedShared: gone.shared, tasksBefore: before);
+    return InboundResult(
+      repush: repush,
+      removedShared: gone.shared,
+      removedPrivate: gone.private,
+      retombstone: retombstone,
+      tasksBefore: before,
+    );
   }
 
   /// This device's unsent version of a record, as iCloud would get it.
@@ -167,34 +242,39 @@ class SyncInbox {
     return entry.deleted ? tombstoneRecord(type, id, entry) : null;
   }
 
-  /// Lists and tasks of deleted zones. A private list goes with its synced
-  /// tasks; an unsent task stays (the app moves it to the first list) and
-  /// is sent anew. A shared zone takes everything with it. No tombstone is
+  /// Lists and tasks of deleted zones. A shared zone (someone stopped
+  /// sharing, or this user left) takes its list and tasks with it. This
+  /// account's own zones were deleted from another device ("Delete iCloud
+  /// data"): everything here stays and only the index forgets those zones,
+  /// so it is all sent again if sync is turned back on. No tombstone is
   /// left for any of them: the zone is already gone in iCloud.
-  ({Set<String> lists, Set<String> tasks, Set<String> forget, List<String> shared}) _removeZones(
+  ({Set<String> lists, Set<String> tasks, Set<String> forget, List<String> shared, List<String> private}) _removeZones(
     Set<ZoneRef> zones,
     Map<String, SyncRecord> apply,
     Set<String> repush,
   ) {
     final lists = <String>{}, tasks = <String>{}, forget = <String>{};
-    final shared = <String>[];
+    final shared = <String>[], private = <String>[];
     for (final z in zones) {
+      forget.addAll(index.keys.where((k) => index[k]!.zone == z));
+      if (!z.isShared) {
+        private.add(z.toString());
+        continue;
+      }
       final listId = z.localListId;
       if (listId == null) continue;
       lists.add(listId);
       forget.add(recordKey(RecordType.list, listId));
       for (final t in app.tasks) {
         if (t.listId != listId) continue;
-        final key = recordKey(RecordType.task, t.id);
-        forget.add(key);
-        if (z.isShared || index[key]?.dirty != true) tasks.add(t.id);
+        forget.add(recordKey(RecordType.task, t.id));
+        tasks.add(t.id);
       }
-      forget.addAll(index.keys.where((k) => index[k]!.zone == z));
-      if (z.isShared) shared.add(z.toString());
+      shared.add(z.toString());
     }
     apply.removeWhere((_, r) => zones.contains(r.zone));
     repush.removeAll(forget);
-    return (lists: lists, tasks: tasks, forget: forget, shared: shared);
+    return (lists: lists, tasks: tasks, forget: forget, shared: shared, private: private);
   }
 
   /// A list received through a share is never a ready-made one here, so it

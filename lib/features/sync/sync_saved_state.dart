@@ -5,8 +5,11 @@ import 'package:flutter/foundation.dart';
 import '../../data/store.dart';
 
 /// What sync keeps across launches, under [storeKey]: the iCloud user it
-/// last synced with, the records to send again, and whether everything is
-/// to be sent on the next start. Holds no user text.
+/// last synced with, the records to send again, whether everything is to be
+/// sent on the next start, the zones records left, whether iCloud's copy was
+/// deleted from another device, and the records waiting for their list.
+/// Only [parked] holds user text (records exactly as iCloud sent them; this
+/// device keeps the same text in its own documents once they are applied).
 class SyncSavedState {
   SyncSavedState(this.store);
 
@@ -24,6 +27,24 @@ class SyncSavedState {
   /// or when this device's data goes up to a new account).
   bool resendAll = false;
 
+  /// This device once took everything iCloud had (the inbox ran empty).
+  /// Changes that arrive before that are the existing data, not news.
+  bool caughtUp = false;
+
+  /// The private zones of this account were deleted in iCloud from another
+  /// device: sync was turned off here and Settings says so until it is
+  /// turned back on.
+  bool cloudRemoved = false;
+
+  /// For a record this device moved to another zone: the zones it left (by
+  /// [ZoneRef.toString]) with when, in UTC milliseconds. A tombstone stays
+  /// in each such zone until it is erased after the tombstone period.
+  final Map<String, Map<String, int>> left = {};
+
+  /// Incoming records (channel form) whose list is not on this device yet;
+  /// applied once the list arrives.
+  final List<Map<String, Object?>> parked = [];
+
   String? _written;
 
   /// Reads the document; a missing or unreadable one leaves the defaults.
@@ -36,6 +57,28 @@ class SyncSavedState {
       if (j['me'] case final String v) me = v;
       if (j['retry'] case final List<Object?> keys) retry.addAll(keys.whereType<String>());
       resendAll = j['resendAll'] == true;
+      cloudRemoved = j['cloudRemoved'] == true;
+      caughtUp = j['caughtUp'] == true;
+      if (j['left'] case final Map<Object?, Object?> m) {
+        for (final MapEntry(:key, :value) in m.entries) {
+          if (key is! String || value is! Map) continue;
+          final zones = {
+            for (final z in value.entries)
+              if (z.key is String && z.value is int) z.key as String: z.value as int,
+          };
+          if (zones.isNotEmpty) left[key] = zones;
+        }
+      }
+      if (j['parked'] case final List<Object?> wires) {
+        parked.addAll([
+          for (final w in wires)
+            if (w is Map)
+              {
+                for (final e in w.entries)
+                  if (e.key is String) e.key as String: e.value,
+              },
+        ]);
+      }
       _written = doc;
     } on FormatException {
       debugPrint('Sync state unreadable; starting afresh');
@@ -45,7 +88,16 @@ class SyncSavedState {
   /// Writes the document when it changed. A failed write is logged; the
   /// next save tries again.
   Future<void> save() async {
-    final doc = jsonEncode({'v': 1, 'me': me, 'retry': retry.toList(), 'resendAll': resendAll});
+    final doc = jsonEncode({
+      'v': 1,
+      'me': me,
+      'retry': retry.toList(),
+      'resendAll': resendAll,
+      if (cloudRemoved) 'cloudRemoved': true,
+      if (caughtUp) 'caughtUp': true,
+      if (left.isNotEmpty) 'left': left,
+      if (parked.isNotEmpty) 'parked': parked,
+    });
     if (doc == _written) return;
     try {
       await store.write(storeKey, doc);

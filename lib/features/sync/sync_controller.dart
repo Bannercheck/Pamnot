@@ -11,21 +11,11 @@ import 'sync_bridge.dart';
 import 'sync_inbound.dart';
 import 'sync_outbound.dart';
 import 'sync_saved_state.dart';
+import 'sync_status.dart';
 
-/// Where iCloud sync stands, as Settings shows it.
-enum SyncState { off, unsupported, noAccount, restricted, storageFull, syncing, idle, error }
+export 'sync_status.dart';
 
-class SyncStatus {
-  const SyncStatus({required this.state, this.lastSync, this.pending = 0});
-
-  final SyncState state;
-
-  /// The last successful exchange with iCloud (UTC).
-  final DateTime? lastSync;
-
-  /// Changes waiting to be sent.
-  final int pending;
-}
+part 'sync_controller_account.dart';
 
 /// Keeps the app's records and iCloud in step through [bridge]: sends local
 /// changes, applies incoming ones, and handles account changes.
@@ -58,7 +48,9 @@ class SyncController extends ChangeNotifier {
   /// How long local changes gather before they are sent.
   final Duration debounce;
 
-  /// Called after incoming changes replaced tasks (Task 28).
+  /// Called after incoming changes replaced tasks (Task 28), once this
+  /// device has taken everything iCloud had: the first download (a new
+  /// device, a new account) is the existing data and notifies nothing.
   void Function(List<TaskItem> before, List<TaskItem> after)? onTasksApplied;
 
   /// Called with the shared zones that disappeared (Task 27).
@@ -67,8 +59,10 @@ class SyncController extends ChangeNotifier {
   /// At most this many batches are taken in one round.
   static const _maxBatches = 1000;
 
-  late final SyncOutbox _outbox = SyncOutbox(app: app, meetings: meetings, bridge: bridge, index: index);
-  late final SyncInbox _inbox = SyncInbox(app: app, meetings: meetings, index: index, conflicts: conflicts, clock: clock);
+  late final SyncOutbox _outbox =
+      SyncOutbox(app: app, meetings: meetings, bridge: bridge, index: index, saved: _saved, clock: clock);
+  late final SyncInbox _inbox =
+      SyncInbox(app: app, meetings: meetings, index: index, conflicts: conflicts, clock: clock, saved: _saved);
 
   SyncState _state = SyncState.off;
   DateTime? _lastSync;
@@ -90,6 +84,10 @@ class SyncController extends ChangeNotifier {
 
   /// Waiting for the answer to "upload this device's data to the new account?".
   bool get accountPrompt => _prompt;
+
+  /// This account's data in iCloud was deleted from another device, so sync
+  /// was turned off here; true until it is turned back on.
+  bool get cloudDataRemoved => _saved.cloudRemoved;
 
   Future<void> start() => _guarded(_start);
 
@@ -117,6 +115,14 @@ class SyncController extends ChangeNotifier {
     if (!bridge.isSupported) return _set(SyncState.unsupported);
     if (!enabled) _stop(SyncState.off);
     await _guarded(() async {
+      if (enabled && app.loaded && meetings.loaded) {
+        await _loadOnce();
+        if (_saved.cloudRemoved) {
+          _saved.cloudRemoved = false;
+          await _saved.save();
+          notifyListeners();
+        }
+      }
       await bridge.setEnabled(enabled);
       if (enabled) await _start();
     });
@@ -134,7 +140,10 @@ class SyncController extends ChangeNotifier {
       _stop(SyncState.off);
       await bridge.setEnabled(false);
       index.markAllDirty();
-      _saved.resendAll = true;
+      // The zones are gone, with every tombstone in them.
+      _saved
+        ..resendAll = true
+        ..left.clear();
       await saveIndex(index);
       await _saved.save();
     });
@@ -157,6 +166,9 @@ class SyncController extends ChangeNotifier {
       _saved
         ..resendAll = true
         ..retry.clear()
+        ..parked.clear()
+        ..left.clear()
+        ..caughtUp = false
         ..me = '';
       _prompt = false;
       await saveIndex(index);
@@ -179,6 +191,9 @@ class SyncController extends ChangeNotifier {
     if (!await _accept(await bridge.start(enabled: true))) return;
     _running = true;
     _set(SyncState.syncing);
+    // Slices whose local document could not be read are not taken for
+    // deletions (Final fix F5).
+    _outbox.skipUnreadable(app.unreadableSlices);
     await inkReady(app);
     if (!_purged) _purged = await _outbox.purge(clock());
     _outbox.collect(all: true);
@@ -208,7 +223,14 @@ class SyncController extends ChangeNotifier {
   Future<void> _receive() async {
     for (var i = 0; i < _maxBatches && _running && !_disposed; i++) {
       final batch = await bridge.take();
-      if (batch.token.isEmpty || !await _handle(batch)) return;
+      if (batch.token.isEmpty) {
+        if (!_saved.caughtUp) {
+          _saved.caughtUp = true;
+          await _saved.save();
+        }
+        return;
+      }
+      if (!await _handle(batch)) return;
     }
   }
 
@@ -220,6 +242,9 @@ class SyncController extends ChangeNotifier {
         return false;
       case 'signedIn':
         if (!await _accept(await bridge.status())) return false;
+        // The engine paused sending at the account event; the same user
+        // (or a first sign-in) goes on.
+        await bridge.start(enabled: true);
     }
     index.markSent(b.sent);
     _saved.retry
@@ -231,18 +256,27 @@ class SyncController extends ChangeNotifier {
       _quota = false;
     }
     final result = await _inbox.apply(b, collectLocal: _outbox.collect);
+    if (result.removedPrivate.isNotEmpty) {
+      await _offAfterCloudRemoved(b.token, result.removedPrivate.length);
+      return false;
+    }
     _outbox
       ..queue(result.repush)
       ..collect();
+    for (final MapEntry(:key, value: zone) in result.retombstone.entries) {
+      _outbox.queueTombstone(key, zone);
+    }
     // The refused records wait for the next round, not this one.
     await _send(retry: false);
-    // The adopted entries must be on disk before the batch is acked, or a
-    // restart would push them back as fresh local edits.
+    // The adopted entries (and the parked records) must be on disk before
+    // the batch is acked, or a restart would push them back as fresh local
+    // edits or lose them.
     await saveIndex(index);
+    await _saved.save();
     await bridge.ack(b.token);
     if (result.removedShared.isNotEmpty) onZonesRemoved?.call(result.removedShared);
     final before = result.tasksBefore;
-    if (before != null) onTasksApplied?.call(before, List.of(app.tasks));
+    if (before != null && _saved.caughtUp) onTasksApplied?.call(before, List.of(app.tasks));
     if (b.account == 'signedOut') {
       _stop(SyncState.noAccount);
       return false;
@@ -258,6 +292,9 @@ class SyncController extends ChangeNotifier {
   }
 
   Future<void> _refresh() async {
+    // Stopped during the round (sync turned off, account change): the
+    // state it was stopped with stays.
+    if (!_running) return;
     final s = await bridge.status();
     if (!await _accept(s)) return;
     _lastSync = s.lastSync;
@@ -267,37 +304,6 @@ class SyncController extends ChangeNotifier {
         : s.error != null
             ? SyncState.error
             : SyncState.idle);
-  }
-
-  /// Whether sync can go on with the account in [s]. A new user record
-  /// name asks the "new account" question first.
-  Future<bool> _accept(BridgeStatus s) async {
-    switch (s.account) {
-      case CloudAccount.noAccount:
-        _stop(SyncState.noAccount);
-        return false;
-      case CloudAccount.restricted:
-        _stop(SyncState.restricted);
-        return false;
-      case CloudAccount.unknown:
-        _stop(SyncState.error);
-        return false;
-      case CloudAccount.available:
-    }
-    if (s.me.isEmpty || s.me == _saved.me) return true;
-    if (_saved.me.isNotEmpty) {
-      _askAboutAccount();
-      return false;
-    }
-    _saved.me = s.me;
-    await _saved.save();
-    return true;
-  }
-
-  void _askAboutAccount() {
-    _prompt = true;
-    _stop(_state);
-    notifyListeners();
   }
 
   // ----------------------------------------------------------------- plumbing
@@ -341,6 +347,9 @@ class SyncController extends ChangeNotifier {
     _timer?.cancel();
     _set(state);
   }
+
+  /// [notifyListeners], for the part file's extension.
+  void _notify() => notifyListeners();
 
   void _set(SyncState state) {
     if (_state == state || _disposed) return;

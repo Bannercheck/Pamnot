@@ -3,13 +3,16 @@ import '../meetings/meetings_controller.dart';
 import 'record_index.dart';
 import 'remote_batch.dart';
 import 'snapshot.dart';
+import 'sync_archives.dart';
+import 'zone_ref.dart';
 
 /// The documents an account change archives, besides each note's ink.
 const archivedDocuments = ['notes', 'tasks', 'reminders', 'habits', 'lists', MeetingsController.storeKey];
 
 /// Copies this device's synced documents and every note's ink document to
 /// `archive_<yyyyMMddHHmmss>_<key>` in the app's store, after writing what
-/// is pending. Throws when a copy cannot be written; nothing is removed.
+/// is pending, and lists the archive in [SyncArchives] (Settings > iCloud >
+/// Archived data). Throws when a copy cannot be written; nothing is removed.
 Future<void> archiveLocalData(AppController app, MeetingsController meetings, DateTime at) async {
   await app.flush();
   await meetings.flush();
@@ -17,10 +20,26 @@ Future<void> archiveLocalData(AppController app, MeetingsController meetings, Da
   final stamp = '${at.year.toString().padLeft(4, '0')}${two(at.month)}${two(at.day)}'
       '${two(at.hour)}${two(at.minute)}${two(at.second)}';
   final keys = [...archivedDocuments, for (final n in app.notes) 'ink_${n.id}'];
+  final written = <String>[];
   for (final key in keys) {
     final doc = await app.store.read(key);
-    if (doc != null) await app.store.write('archive_${stamp}_$key', doc);
+    if (doc == null) continue;
+    await app.store.write('archive_${stamp}_$key', doc);
+    written.add(key);
   }
+  await SyncArchives(app.store).add(ArchiveEntry(
+    stamp: stamp,
+    at: at,
+    keys: written,
+    counts: {
+      'lists': app.lists.where((l) => !ZoneRef.isSharedListId(l.id)).length,
+      'tasks': app.tasks.length,
+      'notes': app.notes.length,
+      'reminders': app.reminders.length,
+      'habits': app.habits.length,
+      'meetings': meetings.meetings.length,
+    },
+  ));
 }
 
 /// Removes every list, task, note, reminder, habit and meeting from the

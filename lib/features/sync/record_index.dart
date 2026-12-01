@@ -204,6 +204,11 @@ class RecordIndex {
   /// left iCloud another way (their zone was deleted), so nothing is sent.
   void forget(Iterable<String> keys) => keys.toList().forEach(_entries.remove);
 
+  /// Drops every entry of [types] without leaving a tombstone (their local
+  /// document could not be read: what is missing here was not deleted).
+  void forgetTypes(Set<RecordType> types) =>
+      _entries.removeWhere((key, _) => types.contains(_typeOf(key)));
+
   /// Everything has to be sent again (the iCloud account changed).
   void markAllDirty() {
     _entries.updateAll(

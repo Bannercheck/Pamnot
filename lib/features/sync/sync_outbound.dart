@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../models/ink.dart';
@@ -9,6 +11,7 @@ import 'snapshot.dart';
 import 'sync_bridge.dart';
 import 'sync_files.dart';
 import 'sync_record.dart';
+import 'sync_saved_state.dart';
 import 'zone_ref.dart';
 
 final _types = {for (final t in RecordType.values) t.name: t};
@@ -47,20 +50,38 @@ Future<void> inkReady(AppController app) => Future.wait([for (final n in app.not
 /// queues the changed and deleted records. [send] builds the queued records
 /// from the app as it is then and pushes them in batches of [batchSize].
 class SyncOutbox {
-  SyncOutbox({required this.app, required this.meetings, required this.bridge, required this.index});
+  SyncOutbox({
+    required this.app,
+    required this.meetings,
+    required this.bridge,
+    required this.index,
+    required this.saved,
+    required this.clock,
+  });
 
   final AppController app;
   final MeetingsController meetings;
   final SyncBridge bridge;
   final RecordIndex index;
 
+  /// Keeps the zones records left ([SyncSavedState.left]).
+  final SyncSavedState saved;
+  final DateTime Function() clock;
+
   static const batchSize = 200;
 
   final Set<String> _queued = {};
 
-  /// Records that left a zone, with the zone they left: the copy there is
-  /// erased once the record is sent to its new zone.
+  /// Records that left a zone, with the zone they left: a tombstone goes
+  /// there once the record is sent to its new zone, so everyone who sees
+  /// that zone (the people a list is shared with) loses the copy.
   final Map<String, ZoneRef> _moves = {};
+
+  /// Tombstones to send again (a copy came back into a zone left here).
+  final Map<String, ZoneRef> _retombstone = {};
+
+  /// Record types not scanned: their local document could not be read.
+  Set<RecordType> excluded = const {};
   Map<Slice, int> _seen = const {};
   bool _meetingsChanged = true;
 
@@ -74,13 +95,14 @@ class SyncOutbox {
   /// queues it for [send].
   void collect({bool all = false}) {
     final revs = app.revisions;
-    final only = all
+    var only = all
         ? null
         : {
             for (final MapEntry(key: slice, value: type) in sliceTypes.entries)
               if (revs[slice] != _seen[slice]) type,
             if (_meetingsChanged) RecordType.meeting,
           };
+    if (excluded.isNotEmpty) only = (only ?? RecordType.values.toSet()).difference(excluded);
     _seen = revs;
     _meetingsChanged = false;
     if (only != null && only.isEmpty) return;
@@ -94,18 +116,38 @@ class SyncOutbox {
     }
   }
 
+  bool _unreadableForgotten = false;
+
+  /// Leaves the records of [slices] (their local document could not be
+  /// read) out of every scan, where their empty slice would read as
+  /// deletions, and has the index forget them once, so a later launch does
+  /// not take them for deletions either. iCloud keeps them.
+  void skipUnreadable(Set<Slice> slices) {
+    excluded = {for (final s in slices) ?sliceTypes[s]};
+    if (excluded.isEmpty || _unreadableForgotten) return;
+    _unreadableForgotten = true;
+    index.forgetTypes(excluded);
+    unawaited(saveIndex(index));
+  }
+
   /// Queues [keys] to go out with the next [send].
   void queue(Iterable<String> keys) => _queued.addAll(keys);
 
-  /// Pushes the queued records and [extra], erases the copies left in old
-  /// zones and saves the index. Returns the keys the bridge did not take;
-  /// they are for the caller to retry.
+  /// Queues a tombstone for [key] in [zone], a zone this device moved the
+  /// record out of, where a copy came back.
+  void queueTombstone(String key, ZoneRef zone) => _retombstone[key] = zone;
+
+  /// Pushes the queued records and [extra], sends tombstones to the zones
+  /// records left and saves the index. Returns the keys the bridge did not
+  /// take; they are for the caller to retry.
   Future<Set<String>> send({Iterable<String> extra = const []}) async {
     final keys = {..._queued, ...extra};
     final moves = Map.of(_moves);
+    final again = Map.of(_retombstone);
     _queued.clear();
     _moves.clear();
-    if (keys.isEmpty && moves.isEmpty) return {};
+    _retombstone.clear();
+    if (keys.isEmpty && moves.isEmpty && again.isEmpty) return {};
 
     final types = {for (final k in keys) ?splitRecordKey(k)?.type};
     final snap = snapshotAll(app, meetings, types);
@@ -126,26 +168,41 @@ class SyncOutbox {
       }
     }
 
-    final refs = <RecordRef>[];
-    for (final MapEntry(:key, value: old) in moves.entries) {
+    // A record sent to a zone it had left is back there.
+    for (final (key, r) in out) {
+      if (!r.deleted) _unleave(key, r.zone);
+    }
+
+    final stamp = clock().toUtc();
+    final tombstones = <String, SyncRecord>{};
+    for (final MapEntry(:key, value: old) in {...moves, ...again}.entries) {
       final k = splitRecordKey(key);
       final now = index[key];
-      // Moved back, or gone since: nothing to erase in the old zone.
+      // Moved back, or gone since: nothing to mark in the old zone.
       if (k == null || now == null || now.deleted || now.zone == old) continue;
-      refs.add((type: k.type, id: k.id, zone: old));
+      tombstones[key] = tombstoneRecord(k.type, k.id, IndexEntry(fp: now.fp, updatedAt: stamp, zone: old, deleted: true));
     }
-    if (refs.isNotEmpty) {
+    if (tombstones.isNotEmpty) {
       try {
-        await bridge.erase(refs);
+        await bridge.push(tombstones.values.toList());
+        for (final MapEntry(:key, value: t) in tombstones.entries) {
+          (saved.left[key] ??= {})[t.zone.toString()] = stamp.millisecondsSinceEpoch;
+        }
       } catch (e) {
-        debugPrint('Sync erase failed: ${e.runtimeType}');
-        for (final MapEntry(:key, :value) in moves.entries) {
-          _moves.putIfAbsent(key, () => value);
+        debugPrint('Sync tombstones for moved records not sent: ${e.runtimeType}');
+        for (final MapEntry(:key, value: t) in tombstones.entries) {
+          _moves.putIfAbsent(key, () => t.zone);
         }
       }
     }
     await saveIndex(index);
     return failed;
+  }
+
+  void _unleave(String key, ZoneRef zone) {
+    final zones = saved.left[key];
+    if (zones == null || zones.remove(zone.toString()) == null) return;
+    if (zones.isEmpty) saved.left.remove(key);
   }
 
   /// The record [key] as iCloud gets it: the app's version, a tombstone, or
@@ -179,6 +236,21 @@ class SyncOutbox {
       final t = tombstoneRecord(k.type, k.id, e);
       refs.add((type: t.type, id: t.id, zone: t.zone));
     }
+    // The tombstones left in zones records moved out of. One whose record
+    // is back in that zone is not erased: the zone holds the record again.
+    final leftGone = <(String, String)>[];
+    for (final MapEntry(:key, value: zones) in saved.left.entries) {
+      final k = splitRecordKey(key);
+      final e = index[key];
+      for (final MapEntry(key: name, value: at) in zones.entries) {
+        if (!DateTime.fromMillisecondsSinceEpoch(at, isUtc: true).isBefore(cutoff)) continue;
+        leftGone.add((key, name));
+        final zone = ZoneRef.parse(name);
+        if (k == null || zone == null || (e != null && !e.deleted && e.zone == zone)) continue;
+        if (k.type == RecordType.list) continue;
+        refs.add((type: k.type, id: k.id, zone: zone));
+      }
+    }
     if (refs.isNotEmpty) {
       try {
         await bridge.erase(refs);
@@ -187,8 +259,13 @@ class SyncOutbox {
         return false;
       }
     }
+    for (final (key, name) in leftGone) {
+      saved.left[key]?.remove(name);
+      if (saved.left[key]?.isEmpty ?? false) saved.left.remove(key);
+    }
     index.purge();
     await saveIndex(index);
+    await saved.save();
     return true;
   }
 

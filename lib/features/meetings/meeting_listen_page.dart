@@ -232,9 +232,14 @@ class _MeetingListenPageState extends State<MeetingListenPage> {
         ),
         const SizedBox(height: 16),
         if (label != null)
-          Semantics(
-            liveRegion: true,
-            child: Text('$label · ${s.meetingElapsed(meetingClock(_session.elapsed))}', style: t.textTheme.titleMedium),
+          // Only the status is a live region: the elapsed time changes every second and would be
+          // read out every second.
+          Wrap(
+            spacing: 8,
+            children: [
+              Semantics(liveRegion: true, child: Text(label, style: t.textTheme.titleMedium)),
+              Text(s.meetingElapsed(meetingClock(_session.elapsed)), style: t.textTheme.titleMedium),
+            ],
           ),
         if (active) ...[
           const SizedBox(height: 12),

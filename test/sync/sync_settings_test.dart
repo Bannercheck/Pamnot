@@ -10,9 +10,11 @@ import 'package:pamnot/app.dart';
 import 'package:pamnot/data/store.dart';
 import 'package:pamnot/features/features.dart';
 import 'package:pamnot/features/sync/account_prompt.dart';
+import 'package:pamnot/features/sync/archives_page.dart';
 import 'package:pamnot/features/sync/conflict_log.dart';
 import 'package:pamnot/features/sync/conflicts_page.dart';
 import 'package:pamnot/features/sync/record_index.dart';
+import 'package:pamnot/features/sync/sync_archives.dart';
 import 'package:pamnot/features/sync/sync_bridge.dart';
 import 'package:pamnot/features/sync/sync_controller.dart';
 import 'package:pamnot/features/sync/sync_settings_page.dart';
@@ -319,7 +321,9 @@ void main() {
     app.dispose();
   });
 
-  testWidgets('hesap sorusunun yanıtı başarısız olursa pencere yeniden gelir', (tester) async {
+  // Final fix (T24): a failed answer closes the dialog until the next launch.
+  testWidgets('hesap sorusunun yanıtı başarısız olursa pencere kapanır; bu oturumda yeniden açılmaz, sonraki açılışta sorulur',
+      (tester) async {
     final app = await newApp();
     final f = _SpyFeatures(app: app, syncBridge: LoggingSyncBridge());
     final key = GlobalKey<NavigatorState>();
@@ -338,10 +342,26 @@ void main() {
     await tester.tap(find.text(tr.no));
     await tester.pumpAndSettle();
     expect(f.sync.answers, [false]);
-    expect(find.text(tr.syncError), findsOneWidget);
-    // No new status change came, yet the question is asked again.
-    expect(find.text(tr.syncAccountChangedTitle), findsOneWidget);
+    expect(find.text(tr.syncAccountAnswerFailed), findsOneWidget);
+    expect(find.text(tr.syncAccountChangedTitle), findsNothing);
+    expect(f.sync.accountPrompt, isTrue);
+    // Another change of the controller does not bring it back in this session.
+    f.sync.ask();
+    await tester.pumpAndSettle();
+    expect(find.text(tr.syncAccountChangedTitle), findsNothing);
 
+    // The next launch (a new app shell) asks again.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: key,
+      locale: const Locale('tr'),
+      supportedLocales: const [Locale('tr'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      builder: (context, child) => SyncAccountPrompt(sync: f.sync, navigatorKey: key, child: child!),
+      home: const Scaffold(body: Text('ana sayfa')),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text(tr.syncAccountChangedTitle), findsOneWidget);
     await tester.tap(find.text(tr.no));
     await tester.pumpAndSettle();
     expect(f.sync.answers, [false, false]);
@@ -396,6 +416,74 @@ void main() {
     await tap(tester, find.text(tr.conflictCopy));
     expect(copied, [text]);
     await shutdown(tester, f);
+  });
+
+  testWidgets('Final fix (F3): iCloud verisi başka cihazdan silindiyse durum açıklaması görünür', (tester) async {
+    final app = await newApp(iCloudSync: false);
+    final bridge = LoggingSyncBridge();
+    final f = Features(app: app, syncBridge: bridge);
+    await f.meetings.load();
+    app.updateSettings(app.settings.copyWith(iCloudSync: true));
+    await f.sync.start();
+    bridge.inbox.add(const IncomingBatch(token: 't1', removedZones: ['personal']));
+    await f.sync.syncNow();
+    await pump(tester, f, const SyncSettingsPage());
+    expect(find.byKey(const Key('sync-cloud-removed')), findsOneWidget);
+    expect(find.text(tr.syncCloudRemoved), findsOneWidget);
+    expect(app.settings.iCloudSync, isFalse);
+    await shutdown(tester, f);
+  });
+
+  testWidgets('Final fix (F7): arşiv yokken satır yok; varken Arşivlenen veriler sayfası tarih ve sayıları gösterir; geri yükleme ve silme onay ister; 375 pt ve 2,0 ölçekte taşma yok, hedefler ≥ 44 pt',
+      (tester) async {
+    final app = await newApp();
+    final f = Features(app: app, syncBridge: LoggingSyncBridge());
+    await f.meetings.load();
+    await pump(tester, f, const SyncSettingsPage());
+    expect(find.byKey(const Key('sync-archives')), findsNothing);
+    await shutdown(tester, f);
+
+    final app2 = await newApp();
+    final task = TaskItem(id: 'old1', title: 'Eski hesaptan', createdAt: now, listId: 'work');
+    await app2.store.write('archive_20261120100000_tasks', jsonEncode({'items': [task.toJson()]}));
+    await SyncArchives(app2.store).add(ArchiveEntry(
+      stamp: '20261120100000',
+      at: DateTime(2026, 11, 20, 10),
+      keys: const ['tasks'],
+      counts: const {'tasks': 1, 'lists': 5},
+    ));
+    final f2 = Features(app: app2, syncBridge: LoggingSyncBridge());
+    await f2.meetings.load();
+    await pump(tester, f2, const SyncSettingsPage(), size: const Size(375, 812), textScale: 2.0);
+    expect(find.byKey(const Key('sync-archives')), findsOneWidget);
+    await tap(tester, find.byKey(const Key('sync-archives')));
+    expect(find.byType(ArchivesPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    expect(find.text(tr.archiveCounts(lists: 5, tasks: 1)), findsOneWidget);
+    await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+    // Restore asks first; Cancel changes nothing.
+    await tap(tester, find.byKey(const Key('archive-restore-20261120100000')));
+    expect(find.text(tr.archiveRestoreConfirm), findsOneWidget);
+    await tester.tap(find.text(tr.cancel));
+    await tester.pumpAndSettle();
+    expect(app2.tasks.where((t) => t.id == 'old1'), isEmpty);
+    await tap(tester, find.byKey(const Key('archive-restore-20261120100000')));
+    await tester.tap(find.widgetWithText(TextButton, tr.archiveRestore).last);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(app2.tasks.where((t) => t.id == 'old1'), hasLength(1));
+
+    // Delete asks first.
+    await tap(tester, find.byKey(const Key('archive-delete-20261120100000')));
+    expect(find.text(tr.archiveDeleteConfirm), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, tr.delete).last);
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(find.text(tr.archivesEmpty), findsOneWidget);
+    expect(await app2.store.read('archive_20261120100000_tasks'), isNull);
+    await shutdown(tester, f2);
   });
 
   testWidgets('desteklenmeyen platformda anahtar yok, açıklama var', (tester) async {

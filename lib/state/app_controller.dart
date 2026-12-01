@@ -147,6 +147,12 @@ class AppController extends ChangeNotifier {
   WordPredictor? get predictor => _predictor;
   bool get loaded => _loaded;
 
+  /// Slices whose saved document could not be read at [load]. The document
+  /// is kept as `unreadable_<key>_<ms>`; sync leaves these slices' records
+  /// alone, so the empty slice is not taken for deletions.
+  Set<Slice> get unreadableSlices => Set.unmodifiable(_unreadable);
+  final Set<Slice> _unreadable = {};
+
   final Map<Slice, int> _revs = {for (final s in Slice.values) s: 0};
 
   /// Snapshot of every slice's revision; [AppScope] compares these.
@@ -195,14 +201,18 @@ class AppController extends ChangeNotifier {
   Future<void> load() async {
     final keys = ['settings', 'notes', 'tasks', 'reminders', 'habits', _voiceLogKey, 'lists', _motivationKey];
     final raw = await Future.wait(keys.map(store.read));
-    List<Map<String, Object?>> items(String? doc) {
+    final unreadable = <int>[];
+    List<Map<String, Object?>> items(int i) {
+      final doc = raw[i];
       if (doc == null) return const [];
       try {
         final j = jsonDecode(doc);
         final list = (j is Map ? j['items'] : j) as List? ?? const [];
         return [for (final e in list) (e as Map).cast<String, Object?>()];
       } catch (e) {
-        debugPrint('Unreadable document: $e');
+        // The error text can quote the document: only its key and type.
+        debugPrint('Unreadable document ${keys[i]}: ${e.runtimeType}');
+        unreadable.add(i);
         return const [];
       }
     }
@@ -221,15 +231,15 @@ class AppController extends ChangeNotifier {
         _settings = AppSettings.fromJson((jsonDecode(raw[0]!) as Map).cast<String, Object?>());
       } catch (_) {}
     }
-    final noteJson = items(raw[1]);
+    final noteJson = items(1);
     _notes = [for (final j in noteJson) ?tryParse(j, Note.fromJson)];
-    _tasks = [for (final j in items(raw[2])) ?tryParse(j, TaskItem.fromJson)];
-    _reminders = [for (final j in items(raw[3])) ?tryParse(j, Reminder.fromJson)];
-    _habits = [for (final j in items(raw[4])) ?tryParse(j, Habit.fromJson)];
+    _tasks = [for (final j in items(2)) ?tryParse(j, TaskItem.fromJson)];
+    _reminders = [for (final j in items(3)) ?tryParse(j, Reminder.fromJson)];
+    _habits = [for (final j in items(4)) ?tryParse(j, Habit.fromJson)];
     final repaired = <Slice>{};
     final seenListIds = <String>{};
     _lists = [
-      for (final j in items(raw[6]))
+      for (final j in items(6))
         if (tryParse(j, TaskList.fromJson) case final l? when l.id.isNotEmpty && seenListIds.add(l.id)) l,
     ];
     if (_lists.isEmpty) {
@@ -259,11 +269,21 @@ class AppController extends ChangeNotifier {
     }
     _inkPending.addAll([for (final j in noteJson) if (j['hasInk'] == true) j['id']! as String]);
     if (_settings.keepVoiceLog) {
-      _voiceLog = [for (final j in items(raw[5])) ?tryParse(j, VoiceLogEntry.fromJson)].take(voiceLogLimit).toList();
+      _voiceLog = [for (final j in items(5)) ?tryParse(j, VoiceLogEntry.fromJson)].take(voiceLogLimit).toList();
     } else if (raw[5] != null) {
       // Left behind when the switch was turned off; it must not come back.
       _voiceLogDirty = true;
       _scheduleSave();
+    }
+    const slices = {1: Slice.notes, 2: Slice.tasks, 3: Slice.reminders, 4: Slice.habits, 6: Slice.lists};
+    for (final i in unreadable) {
+      if (slices[i] case final slice?) _unreadable.add(slice);
+      // Kept before anything is written over it.
+      try {
+        await store.write('unreadable_${keys[i]}_${now().millisecondsSinceEpoch}', raw[i]!);
+      } catch (e) {
+        debugPrint('Unreadable document ${keys[i]} not kept: ${e.runtimeType}');
+      }
     }
     _loaded = true;
 

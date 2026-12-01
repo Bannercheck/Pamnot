@@ -481,6 +481,41 @@ class S {
   /// The card menu's action for a finished task (it un-finishes it).
   String get markUndone => _('Bitmedi olarak işaretle', 'Mark as not done');
 
+  // Final fix (v3): iCloud data deleted elsewhere, account answer, archives
+  String get syncCloudRemoved => _(
+      "iCloud'daki Pamnot verileri başka bir cihazdan silindi; eşitleme bu cihazda kapatıldı. Bu cihazdaki veriler duruyor; eşitlemeyi yeniden açarsan iCloud'a yeniden yüklenir.",
+      'The Pamnot data in iCloud was deleted from another device, so sync was turned off on this device. The data here stays; turn sync back on to upload it to iCloud again.');
+  String get syncAccountAnswerFailed => _(
+      'Yanıt kaydedilemedi. Pamnot yeniden açılınca yeniden sorulur; o zamana kadar eşitleme bekler.',
+      'The answer could not be saved. Pamnot asks again the next time it opens; sync waits until then.');
+  String get archivesTitle => _('Arşivlenen veriler', 'Archived data');
+  String get archivesHint => _(
+      'iCloud hesabı değiştiğinde "Hayır" dersen bu cihazdaki veriler burada saklanır. Geri yüklemeden iCloud\'a gitmez.',
+      'When the iCloud account changes and you say "No", the data on this device is kept here. It does not go to iCloud unless you restore it.');
+  String get archivesEmpty => _('Arşiv yok.', 'No archives.');
+  String archiveCounts({int lists = 0, int tasks = 0, int notes = 0, int reminders = 0, int habits = 0, int meetings = 0}) {
+    String en(int n, String one, String many) => '$n ${n == 1 ? one : many}';
+    final parts = [
+      if (lists > 0) _('$lists liste', en(lists, 'list', 'lists')),
+      if (tasks > 0) _('$tasks görev', en(tasks, 'task', 'tasks')),
+      if (notes > 0) _('$notes not', en(notes, 'note', 'notes')),
+      if (reminders > 0) _('$reminders anımsatıcı', en(reminders, 'reminder', 'reminders')),
+      if (habits > 0) _('$habits alışkanlık', en(habits, 'habit', 'habits')),
+      if (meetings > 0) _('$meetings toplantı', en(meetings, 'meeting', 'meetings')),
+    ];
+    return parts.isEmpty ? _('Boş', 'Empty') : parts.join(' · ');
+  }
+
+  String get archiveRestore => _('Bu cihaza geri yükle', 'Restore to this device');
+  String get archiveRestoreConfirm => _(
+      "Arşivdeki öğeler bu cihaza eklenir ve eşitleme açıksa şu anki iCloud hesabına yüklenir. Bu cihazda aynı öğenin daha yeni sürümü varsa o kalır.",
+      'The archived items are added to this device and, when sync is on, uploaded to the current iCloud account. Where this device has a newer version of an item, that one stays.');
+  String get archiveRestored => _('Arşiv geri yüklendi', 'The archive was restored');
+  String get archiveDeleteConfirm =>
+      _('Bu arşiv bu cihazdan kalıcı olarak silinir. Bu işlem geri alınamaz.', 'This archive is deleted from this device for good. This cannot be undone.');
+  String get archiveDeleted => _('Arşiv silindi', 'The archive was deleted');
+  String get archiveFailed => _('Arşiv okunamadı.', 'The archive could not be read.');
+
   // v3 K1: overdue final notice
   String overdueTitle(String task) => _('Zamanı geçti: $task', 'Overdue: $task');
   String get overdueBody => _('Kapat ya da başka bir zamana ertele.', 'Close it or move it to another time.');

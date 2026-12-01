@@ -9,6 +9,7 @@ import 'package:pamnot/features/meetings/meeting.dart';
 import 'package:pamnot/features/meetings/meetings_controller.dart';
 import 'package:pamnot/features/sync/conflict_log.dart';
 import 'package:pamnot/features/sync/record_index.dart';
+import 'package:pamnot/features/sync/sync_archives.dart';
 import 'package:pamnot/features/sync/sync_bridge.dart';
 import 'package:pamnot/features/sync/sync_controller.dart';
 import 'package:pamnot/features/sync/sync_record.dart';
@@ -75,7 +76,9 @@ void main() {
     payload: TaskItem(id: id, title: 'Ortak görev', createdAt: created, listId: listId).toJson(),
   );
 
-  test('özel bölge silinince kirli görev ilk listeye taşınır ve yeniden push edilir; temiz görevler listeyle kalkar', () async {
+  // Final fix (F3): a private zone deleted elsewhere removes nothing here;
+  // the index forgets it and sync turns off on this device.
+  test('özel bölge silinince liste ve görevler yerelde kalır; dizin o bölgeyi unutur; push yok', () async {
     final d = await boot();
     d.addTask('clean');
     d.addTask('dirty');
@@ -88,16 +91,14 @@ void main() {
     d.bridge.inbox.add(const IncomingBatch(token: 't1', removedZones: ['list-work']));
     await d.sync.syncNow();
     await d.settle();
-    expect(d.app.lists.map((l) => l.id), isNot(contains('work')));
-    expect(d.app.tasks.map((t) => t.id).toSet(), {'dirty', 'other'});
-    final moved = d.app.tasks.firstWhere((t) => t.id == 'dirty');
-    expect(moved.listId, d.app.lists.first.id);
-    expect(keys(d.bridge.pushed), {'task:dirty'});
-    expect(d.bridge.pushed.single.zone, ZoneRef.forList(d.app.lists.first.id));
-    expect(d.bridge.pushed.where((r) => r.deleted), isEmpty);
+    expect(d.app.lists.map((l) => l.id), contains('work'));
+    expect(d.app.tasks.map((t) => t.id).toSet(), {'clean', 'dirty', 'other'});
+    expect(d.app.tasks.firstWhere((t) => t.id == 'dirty').listId, 'work');
+    expect(d.bridge.pushed, isEmpty);
     expect(d.bridge.erased, isEmpty);
     expect(d.sync.index['task:clean'], isNull);
     expect(d.sync.index['list:work'], isNull);
+    expect(d.app.settings.iCloudSync, isFalse);
   });
 
   test('paylaşılan bölge silinince liste ve görevleri kalkar, silme işareti push edilmez, onZonesRemoved çağrılır', () async {
@@ -256,6 +257,45 @@ void main() {
     expect(d.bridge.pushed.where((r) => r.deleted), isEmpty);
     await d.app.flush();
     expect(await d.store.read('ink_n1'), isNull);
+  });
+
+  test('Final fix (F7): Hayır arşivi listelenir; geri yükleme öğeleri yeni yerel değişiklik olarak ekler ve yeni hesaba gönderir; daha yeni yerel sürüm ezilmez; Sil belgeleri kaldırır',
+      () async {
+    final d = await switchedDevice();
+    await d.sync.answerAccountPrompt(upload: false);
+    final archives = SyncArchives(d.store);
+    final entry = (await archives.load()).single;
+    expect(entry.stamp, '20261127120000');
+    expect(entry.count('tasks'), 2);
+    expect(entry.count('notes'), 1);
+    expect(entry.count('meetings'), 1);
+    expect(entry.keys, containsAll(['tasks', 'notes', 'meetings', 'ink_n1']));
+
+    // The new account already has a newer version of the note.
+    final newer = Note(id: 'n1', title: 'Yeni hesaptaki', body: 'x', createdAt: created, updatedAt: clock.add(const Duration(days: 1)));
+    d.app.upsertNote(newer);
+    await d.settle();
+    d.bridge.pushed.clear();
+
+    final added = await archives.restore(entry, d.app, d.meetings);
+    await d.settle();
+    expect(added['tasks'], 2);
+    expect(added['notes'], 0);
+    expect(added['meetings'], 1);
+    expect(d.app.tasks.map((t) => t.id), contains('a1'));
+    expect(d.app.notes.singleWhere((n) => n.id == 'n1').title, 'Yeni hesaptaki');
+    expect(d.meetings.meetings.map((m) => m.id), contains('m1'));
+    expect(keys(d.bridge.pushed), containsAll(['task:a1', 'meeting:m1']));
+    expect(keys(d.bridge.pushed), isNot(contains('note:n1')));
+
+    // Restoring twice adds nothing more.
+    final again = await archives.restore(entry, d.app, d.meetings);
+    expect(again.values.every((n) => n == 0), isTrue);
+
+    await archives.delete(entry);
+    expect(await archives.load(), isEmpty);
+    expect(await d.store.read('archive_20261127120000_tasks'), isNull);
+    expect(await d.store.read('archive_20261127120000_ink_n1'), isNull);
   });
 
   test('switched + upload true: reset sonrası bütün kayıtlar yeniden push edilir', () async {

@@ -6,6 +6,7 @@ import 'package:pamnot/features/meetings/meeting.dart';
 import 'package:pamnot/features/meetings/meeting_engine.dart';
 import 'package:pamnot/features/meetings/meeting_listen_page.dart';
 import 'package:pamnot/features/meetings/meeting_result_page.dart';
+import 'package:pamnot/features/meetings/meeting_widgets.dart';
 import 'package:pamnot/features/meetings/meetings_tab.dart';
 import 'package:pamnot/l10n/strings.dart';
 import 'package:pamnot/models/task_list.dart';
@@ -163,6 +164,20 @@ void main() {
     final m = features.meetings.meetings.single;
     expect(m.segments.map((x) => x.text), ['Bütçe konuşuldu', 've sonra']);
     expect(engine.stops, 1);
+    await shutdown(tester);
+  });
+
+  testWidgets('Final fix: canlı bölge yalnız durum etiketini sarar; her saniye değişen süre canlı bölge dışında', (tester) async {
+    await boot(tester);
+    await startListening(tester);
+    final live = find.byWidgetPredicate((w) => w is Semantics && w.properties.liveRegion == true);
+    expect(live, findsOneWidget);
+    final liveTexts = tester.widgetList<Text>(find.descendant(of: live, matching: find.byType(Text)));
+    final elapsed = s.meetingElapsed(meetingClock(Duration.zero));
+    expect(liveTexts, hasLength(1));
+    expect(liveTexts.single.data, isNot(contains(elapsed)));
+    expect(find.text(elapsed), findsOneWidget);
+    await finishListening(tester);
     await shutdown(tester);
   });
 

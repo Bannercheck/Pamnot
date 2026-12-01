@@ -9,7 +9,9 @@ import '../../ui/common/format.dart';
 import '../../ui/common/soft.dart';
 import '../features.dart';
 import '../sharing/groups_page.dart';
+import 'archives_page.dart';
 import 'conflicts_page.dart';
+import 'sync_archives.dart';
 import 'sync_controller.dart';
 
 /// The icon and text that sum up [status]; [now] is local time.
@@ -55,6 +57,12 @@ class SyncSettingsPage extends StatelessWidget {
               )
             else ...[
               _StatusTile(status: sync.status, now: app.now()),
+              if (sync.cloudDataRemoved)
+                ListTile(
+                  key: const Key('sync-cloud-removed'),
+                  leading: const Icon(Icons.info_outline_rounded),
+                  title: Text(s.syncCloudRemoved),
+                ),
               SwitchListTile(
                 title: Text(s.syncEnable),
                 subtitle: Text(s.syncEnableHint),
@@ -89,6 +97,7 @@ class SyncSettingsPage extends StatelessWidget {
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const GroupsPage())),
               ),
+              const _ArchivesTile(),
               _DeleteCloudTile(sync: sync),
             ],
           ];
@@ -226,6 +235,55 @@ class _DeleteCloudTileState extends State<_DeleteCloudTile> {
       title: Text(S.of(context).syncDeleteCloud),
       enabled: !_busy,
       onTap: _confirm,
+    );
+  }
+}
+
+/// "Archived data", shown only when an account change left an archive here.
+class _ArchivesTile extends StatefulWidget {
+  const _ArchivesTile();
+
+  @override
+  State<_ArchivesTile> createState() => _ArchivesTileState();
+}
+
+class _ArchivesTileState extends State<_ArchivesTile> {
+  int _count = 0;
+  bool _loaded = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_loaded) {
+      _loaded = true;
+      unawaited(_reload());
+    }
+  }
+
+  Future<void> _reload() async {
+    final entries = await SyncArchives(AppScope.of(context).store).load();
+    if (mounted) setState(() => _count = entries.length);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_count == 0) return const SizedBox.shrink();
+    final t = Theme.of(context);
+    return ListTile(
+      key: const Key('sync-archives'),
+      leading: const Icon(Icons.inventory_2_outlined),
+      title: Text(S.of(context).archivesTitle),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('$_count', style: t.textTheme.titleMedium),
+          const Icon(Icons.chevron_right_rounded),
+        ],
+      ),
+      onTap: () async {
+        await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ArchivesPage()));
+        if (mounted) await _reload();
+      },
     );
   }
 }
