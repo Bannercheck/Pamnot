@@ -25,6 +25,7 @@ final class PamnotSyncStore {
   private static let privateStateFile = "state-private.json"
   private static let sharedStateFile = "state-shared.json"
   private static let zonesFile = "zones.json"
+  private static let heldZonesFile = "held-zones.json"
   private static let backgroundFile = "background.json"
   private static let inboxDigits = 20
   /// An incoming ink file larger than this is not passed on.
@@ -81,6 +82,20 @@ final class PamnotSyncStore {
   func saveKnownZones(_ zones: Set<String>) throws {
     try prepare()
     try write(JSONEncoder().encode(zones.sorted()), to: base.appendingPathComponent(Self.zonesFile))
+  }
+
+  /// Private zones deleted in iCloud (from another device, or found missing on a send) that the
+  /// engine must not create again until Dart says so (`setEnabled(true)`, `reset`).
+  func heldZones() -> Set<String> {
+    guard let data = try? Data(contentsOf: base.appendingPathComponent(Self.heldZonesFile)),
+      let names = try? JSONDecoder().decode([String].self, from: data)
+    else { return [] }
+    return Set(names)
+  }
+
+  func saveHeldZones(_ zones: Set<String>) throws {
+    try prepare()
+    try write(JSONEncoder().encode(zones.sorted()), to: base.appendingPathComponent(Self.heldZonesFile))
   }
 
   // MARK: - Background flags
@@ -291,7 +306,8 @@ final class PamnotSyncStore {
   func reset() throws {
     try prepare()
     for name in try files.contentsOfDirectory(atPath: base.path)
-    where (name.hasPrefix("state-") && name.hasSuffix(".json")) || name == Self.zonesFile {
+    where (name.hasPrefix("state-") && name.hasSuffix(".json")) || name == Self.zonesFile
+      || name == Self.heldZonesFile {
       try files.removeItem(at: base.appendingPathComponent(name))
     }
     for folder in [outbox, sysfields, inbox, incomingAssets] {

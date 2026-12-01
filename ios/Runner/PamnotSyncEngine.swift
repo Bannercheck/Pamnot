@@ -75,8 +75,12 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
     return status()
   }
 
+  /// Turning sync on is the user's say: private zones deleted in iCloud may be created again.
   func setEnabled(_ enabled: Bool) async {
-    _ = try? await exclusive { await self.startEngine(enabled: enabled) }
+    _ = try? await exclusive {
+      if enabled { await self.releaseHeldZones() }
+      await self.startEngine(enabled: enabled)
+    }
   }
 
   func status() -> Status {
@@ -93,13 +97,19 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
   }
 
   /// Queues [wires] to save; a private zone not yet known to exist is created first. Records of
-  /// `shared:` zones go to the shared database's engine.
+  /// `shared:` zones go to the shared database's engine. Records of a held zone (deleted in
+  /// iCloud) are not queued: Dart keeps them changed and sends them again once sync is turned
+  /// back on.
   func push(_ wires: [SyncWire]) throws {
     let engine = try runningEngine()
-    let own = wires.filter { !$0.ref.isShared }
+    let held = store.heldZones()
+    let own = wires.filter { !$0.ref.isShared && !held.contains($0.ref.zone) }
     let shared = wires.filter(\.ref.isShared)
     let sharedEngine = shared.isEmpty ? nil : try runningSharedEngine()
-    for wire in wires { try store.saveOutbox(wire) }
+    if own.count + shared.count < wires.count {
+      log.info("sync push held back \(wires.count - own.count - shared.count, privacy: .public)")
+    }
+    for wire in own + shared { try store.saveOutbox(wire) }
     queueZones(Set(own.map(\.ref.zone)), engine: engine)
     engine.state.add(pendingRecordZoneChanges: own.map { .saveRecord($0.ref.recordID) })
     sharedEngine?.state.add(pendingRecordZoneChanges: shared.map { .saveRecord($0.ref.recordID) })
@@ -350,27 +360,11 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
     return sharedEngine
   }
 
-  /// Adds a `saveZone` for each of [zones] not known to exist and not already waiting.
-  func queueZones(_ zones: Set<String>, engine: CKSyncEngine) {
-    let waiting = Set(engine.state.pendingDatabaseChanges.compactMap { change -> String? in
-      if case .saveZone(let zone) = change { return zone.zoneID.zoneName }
-      return nil
-    })
-    let missing = zones.subtracting(store.knownZones()).subtracting(waiting)
-    guard !missing.isEmpty else { return }
-    engine.state.add(pendingDatabaseChanges: missing.map { .saveZone(CKRecordZone(zoneID: SyncZone.id($0))) })
-  }
-
   private func saveBackgroundFlags() {
     let flags = PamnotSyncStore.BackgroundFlags(enabled: syncEnabled, sendingPaused: sendingPaused)
     guard (try? store.saveBackgroundFlags(flags)) != nil else {
       return log.error("sync background flags not saved")
     }
-  }
-
-  func note(_ error: Error) {
-    lastError = SyncRecordCodec.statusError(error)
-    log.error("sync error \((error as? CKError)?.code.rawValue ?? -1, privacy: .public)")
   }
 
   func emit(_ name: String) {

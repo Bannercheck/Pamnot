@@ -91,7 +91,15 @@ extension PamnotSyncEngine {
         self.dropPending(inZones: Set(removed), engine: syncEngine)
         self.store.removeOutbox(inZones: Set(removed))
       } else {
-        try? self.store.saveKnownZones(self.store.knownZones().subtracting(removed))
+        // Deleted from another device: held, never created again here until Dart turns sync
+        // back on; nothing waiting for them is sent.
+        let zones = Set(removed)
+        try? self.store.saveKnownZones(self.store.knownZones().subtracting(zones))
+        if (try? self.store.saveHeldZones(self.store.heldZones().union(zones))) == nil {
+          self.log.error("sync held zones not saved")
+        }
+        self.dropPending(inZones: zones, engine: syncEngine)
+        self.store.removeOutbox(inZones: zones)
       }
     }
   }
@@ -166,6 +174,7 @@ extension PamnotSyncEngine {
     var conflicts: [[String: Any]] = []
     var retry: [CKSyncEngine.PendingRecordZoneChange] = []
     var missingZones: Set<String> = []
+    var missingRecords: [CKRecord.ID] = []
     var lost: [(server: CKRecord, sent: CKRecord)] = []
 
     for record in sent.savedRecords {
@@ -192,11 +201,12 @@ extension PamnotSyncEngine {
           if let server = failure.error.serverRecord { try? store.saveSystemFields(of: server) }
           retry.append(.saveRecord(recordID))
         }
-      // A missing private zone is created again; a missing shared zone (the owner stopped sharing)
-      // never is: that record fails below, and the zone's removal reaches Dart on the next fetch.
+      // A missing private zone is sorted out below; a missing shared zone (the owner stopped
+      // sharing) never is created: that record fails below, and the zone's removal reaches Dart on
+      // the next fetch.
       case .zoneNotFound where SyncZone.kind(of: SyncZone.name(of: recordID.zoneID)) == .privateZone:
         missingZones.insert(recordID.zoneID.zoneName)
-        retry.append(.saveRecord(recordID))
+        missingRecords.append(recordID)
       case .unknownItem:
         store.removeSystemFields(for: recordID)
         retry.append(.saveRecord(recordID))
@@ -225,8 +235,24 @@ extension PamnotSyncEngine {
     sent.deletedRecordIDs.forEach(store.removeSystemFields(for:))
 
     if !missingZones.isEmpty {
-      try? store.saveKnownZones(store.knownZones().subtracting(missingZones))
-      queueZones(missingZones, engine: syncEngine)
+      // A zone known to exist that is missing was deleted in iCloud (another device): it is held,
+      // not created again, and its records wait in Dart (still changed) until sync is turned back
+      // on. A zone never known here is created as for a first push.
+      let known = store.knownZones()
+      let deleted = missingZones.intersection(known)
+      let neverKnown = missingZones.subtracting(deleted)
+      try? store.saveKnownZones(known.subtracting(missingZones))
+      if !deleted.isEmpty, (try? store.saveHeldZones(store.heldZones().union(deleted))) == nil {
+        log.error("sync held zones not saved")
+      }
+      queueZones(neverKnown, engine: syncEngine)
+      for recordID in missingRecords {
+        if deleted.contains(recordID.zoneID.zoneName) {
+          store.removeOutbox(for: recordID)
+        } else {
+          retry.append(.saveRecord(recordID))
+        }
+      }
     }
     if !retry.isEmpty { syncEngine.state.add(pendingRecordZoneChanges: retry) }
     if failed.isEmpty && !sentKeys.isEmpty { lastError = nil }
@@ -245,5 +271,31 @@ extension PamnotSyncEngine {
       }
       if !again.isEmpty { syncEngine.state.add(pendingRecordZoneChanges: again) }
     })
+  }
+}
+
+// MARK: - Zones
+
+extension PamnotSyncEngine {
+  /// Adds a `saveZone` for each of [zones] not known to exist and not already waiting.
+  func queueZones(_ zones: Set<String>, engine: CKSyncEngine) {
+    let waiting = Set(engine.state.pendingDatabaseChanges.compactMap { change -> String? in
+      if case .saveZone(let zone) = change { return zone.zoneID.zoneName }
+      return nil
+    })
+    let missing = zones.subtracting(store.knownZones()).subtracting(waiting)
+    guard !missing.isEmpty else { return }
+    engine.state.add(pendingDatabaseChanges: missing.map { .saveZone(CKRecordZone(zoneID: SyncZone.id($0))) })
+  }
+
+  /// Lets the engine create the held zones again (Dart turned sync on).
+  func releaseHeldZones() {
+    if (try? store.saveHeldZones([])) == nil { log.error("sync held zones not cleared") }
+  }
+
+  /// Keeps [error] as the status's error and logs its code (no user text).
+  func note(_ error: Error) {
+    lastError = SyncRecordCodec.statusError(error)
+    log.error("sync error \((error as? CKError)?.code.rawValue ?? -1, privacy: .public)")
   }
 }

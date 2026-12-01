@@ -137,6 +137,9 @@ REQUIRED = {
         "isExcludedFromBackup",
         "encodeSystemFields",
         "func outboxHolds(_ record: CKRecord) -> Bool?",
+        "func heldZones() -> Set<String>",
+        "func saveHeldZones(_ zones: Set<String>) throws",
+        "name == Self.heldZonesFile",
     ],
     # The channel and its eleven methods; asset paths are resolved before they are checked.
     "PamnotSyncPlugin.swift": [
@@ -215,6 +218,8 @@ REQUIRED_IN_FUNCTION = {
     "PamnotSyncEngine.swift": {
         # A successful sync or account check clears an old error.
         "fetchAndSend": ["lastError = nil", "fetchingEngines.removeAll()"],
+        "push": ["store.heldZones()"],
+        "setEnabled": ["releaseHeldZones()"],
         "releaseEngine": ["fetchedEngines.removeAll()", "fetchingEngines.removeAll()"],
         "refreshAccount": ["lastError ="],
     },
@@ -227,9 +232,14 @@ REQUIRED_IN_FUNCTION = {
             # tried again (Dart dropped it from its index when it asked for it).
             "sent.failedRecordDeletes",
             "retry.append(.deleteRecord(",
+            "saveHeldZones(",
+            "queueZones(neverKnown",
         ],
         # Fetched system fields are stored only after the batch reached the inbox.
         "handleFetched": ["then:"],
+        # A private zone deleted in iCloud is held, never created again by the engine itself
+        # (background runs included); only Dart turning sync on, or a reset, releases it.
+        "handleRemovedZones": ["saveHeldZones(", "dropPending(inZones:"],
     },
     "PamnotSharePlugin.swift": {
         # A sheet closed as `cancelled` may still have sent an invitation link (copied, sent by
@@ -256,6 +266,8 @@ FORBIDDEN = {
     "PamnotMeetingPlugin.swift": MEETING_FORBIDDEN,
     # `start` used to download the model and open the microphone in one step.
     "MeetingTranscription.swift": MEETING_FORBIDDEN + ["static func start("],
+    # A known zone missing in iCloud is not created again from a send failure.
+    "PamnotSyncEngineEvents.swift": ["queueZones(missingZones"],
     # Silent pushes need no permission; the user is never asked for notifications here.
     "PamnotSyncBackground.swift": ["requestAuthorization"],
     # No public link, no read-only public access, no address book access.
