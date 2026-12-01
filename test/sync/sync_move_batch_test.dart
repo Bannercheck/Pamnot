@@ -129,4 +129,27 @@ void main() {
       expect(d.store.data['sync_state'], isNot(contains('seenLeft')));
     });
   });
+
+  test('F3 (üçüncü dalga): reddedilecek bayat kopya, görevin şimdiki bölgesindeki gerçek silme işaretini atlatmaz',
+      () async {
+    final d = await synced();
+    // Moved here from 'work' to 'home'; iCloud has it in 'home'.
+    env.clock = env.clock.add(const Duration(minutes: 1));
+    d.app.upsertTask(d.app.tasks.singleWhere((t) => t.id == 'a1').copyWith(listId: 'home'));
+    await d.settle();
+    d.bridge.inbox.add(IncomingBatch(token: 't1', sent: d.sync.index.dirtyKeys.toList()));
+    await d.sync.syncNow();
+    expect(d.sync.index['task:a1']!.zone, const ZoneRef.private('list-home'));
+
+    // Another device deletes it in 'home'; a stale copy from before the move
+    // comes back into 'work' in the same batch, dated later.
+    env.clock = env.clock.add(const Duration(minutes: 1));
+    final tomb = taskIn('home', 'a1', at: env.clock, deleted: true);
+    final stale = taskIn('work', 'a1', at: env.clock.add(const Duration(seconds: 1)), title: 'Bayat');
+    d.bridge.inbox.add(batchOf('t2', [stale, tomb]));
+    await d.sync.syncNow();
+    await d.settle();
+    expect(d.app.tasks.where((t) => t.id == 'a1'), isEmpty);
+    expect(d.sync.index['task:a1']!.deleted, isTrue);
+  });
 }

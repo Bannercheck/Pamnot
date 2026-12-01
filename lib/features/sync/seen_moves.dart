@@ -4,11 +4,13 @@ import 'zone_ref.dart';
 
 /// Where each record of [records] lives after the batch: its live version
 /// with the latest time. A record moved to another zone comes as a live
-/// record there and a tombstone in the zone it left, in either order.
-Map<String, SyncRecord> latestLive(Iterable<SyncRecord> records) {
+/// record there and a tombstone in the zone it left, in either order. A
+/// live version [refused] (it will not be applied) is left out, so a stale
+/// copy never hides a real tombstone (third final fix wave F3).
+Map<String, SyncRecord> latestLive(Iterable<SyncRecord> records, {bool Function(SyncRecord r)? refused}) {
   final live = <String, SyncRecord>{};
   for (final r in records) {
-    if (r.deleted) continue;
+    if (r.deleted || (refused?.call(r) ?? false)) continue;
     final key = recordKey(r.type, r.id);
     if (live[key] case final seen? when seen.updatedAt.isAfter(r.updatedAt)) continue;
     live[key] = r;

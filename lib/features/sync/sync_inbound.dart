@@ -121,7 +121,7 @@ class SyncInbox {
       });
     // A record moved to another zone: its tombstone in the zone it left
     // never deletes it (Final fix F1).
-    final liveZone = latestLive(decoded.records);
+    final liveZone = latestLive(decoded.records, refused: (r) => _refusal(r) != null);
     for (final r in decoded.records) {
       final key = recordKey(r.type, r.id);
       final live = r.deleted ? liveZone[key] : null;
@@ -147,20 +147,19 @@ class SyncInbox {
           saved.sawLeave(key, r);
           continue;
         }
-        if (saved.left[key]?.containsKey(r.zone.toString()) ?? false) {
-          debugPrint('Sync record refused: $key is no longer in its zone');
-          keepCopy(key, r.type, entry.updatedAt, r.updatedAt, r.payload);
-          apply.remove(key);
-          retombstone[key] = r.zone;
-          continue;
-        }
-        // Another device of this account moved it out of that zone; an
-        // edit there from before the move is not a move back.
-        if (saved.movedAt(key, r.zone) case final at? when !r.updatedAt.isAfter(at)) {
-          debugPrint('Sync record refused: $key was edited before its move');
-          keepCopy(key, r.type, entry.updatedAt, r.updatedAt, r.payload);
-          apply.remove(key);
-          continue;
+        switch (_refusal(r)) {
+          case _Refusal.left:
+            debugPrint('Sync record refused: $key is no longer in its zone');
+            keepCopy(key, r.type, entry.updatedAt, r.updatedAt, r.payload);
+            apply.remove(key);
+            retombstone[key] = r.zone;
+            continue;
+          case _Refusal.beforeMove:
+            debugPrint('Sync record refused: $key was edited before its move');
+            keepCopy(key, r.type, entry.updatedAt, r.updatedAt, r.payload);
+            apply.remove(key);
+            continue;
+          case null:
         }
       }
       if (r.deleted && entry != null && !entry.deleted && entry.zone == r.zone && saved.movedAt(key, r.zone) != null) {
@@ -239,6 +238,20 @@ class SyncInbox {
       tasksBefore: before,
       newSharedZones: newShared,
     );
+  }
+
+  /// Why the live record [r] is refused; null when it is not. It lives in
+  /// another zone here and came back into a zone this device moved it out
+  /// of ([_Refusal.left]), or into one another device of this account moved
+  /// it out of, edited before that move ([_Refusal.beforeMove]).
+  _Refusal? _refusal(SyncRecord r) {
+    if (r.deleted) return null;
+    final key = recordKey(r.type, r.id);
+    final entry = index[key];
+    if (entry == null || entry.deleted || entry.zone == r.zone) return null;
+    if (saved.left[key]?.containsKey(r.zone.toString()) ?? false) return _Refusal.left;
+    if (saved.movedAt(key, r.zone) case final at? when !r.updatedAt.isAfter(at)) return _Refusal.beforeMove;
+    return null;
   }
 
   /// The shared zones of [records] nothing in the index lives in yet.
@@ -380,3 +393,6 @@ class SyncInbox {
     return inks;
   }
 }
+
+/// Why an incoming live record is not applied (see `SyncInbound._refusal`).
+enum _Refusal { left, beforeMove }
