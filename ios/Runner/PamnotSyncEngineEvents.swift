@@ -35,6 +35,7 @@ extension PamnotSyncEngine {
       handleSent(sent, syncEngine: syncEngine)
     case .didFetchRecordZoneChanges(let fetched):
       // An error that ends the whole fetch may end no `didFetchChanges`: it is not running any more.
+      // One zone's error does not end it.
       if let error = fetched.error, let code = (error as Error as? CKError)?.code, endsFetch(code) {
         fetchingEngines.remove(ObjectIdentifier(syncEngine))
       }
@@ -220,7 +221,8 @@ extension PamnotSyncEngine {
       default:
         // Dart keeps the record changed and pushes it again later.
         note(failure.error)
-        // The same failure ends a fetch of this engine that may end no `didFetchChanges`.
+        // The same failure ends a fetch of this engine that may end no `didFetchChanges`; a failure
+        // of one record or zone does not.
         if endsFetch(failure.error.code) { fetchingEngines.remove(ObjectIdentifier(syncEngine)) }
         let code = failure.error.code == .quotaExceeded ? "quota" : "failed"
         failed.append(["key": SyncRef(recordID: recordID)?.key ?? "", "code": code])
@@ -302,12 +304,13 @@ extension PamnotSyncEngine {
     if (try? store.saveHeldZones([])) == nil { log.error("sync held zones not cleared") }
   }
 
-  /// Whether an error of [code] stops the engine's whole fetch (network or account), not only one
-  /// zone or record.
+  /// Whether an error of [code] stops the engine's whole fetch (no account, no sign-in, no network,
+  /// no room), not only one zone or record. A transient error is retried by the engine itself, and
+  /// one zone's error (`zoneNotFound`, `userDeletedZone`, `serverRecordChanged`) leaves the rest of
+  /// the fetch running: the engine stays in `fetchingEngines` until `didFetchChanges`.
   func endsFetch(_ code: CKError.Code) -> Bool {
     switch code {
-    case .networkFailure, .networkUnavailable, .serviceUnavailable, .requestRateLimited,
-      .notAuthenticated, .accountTemporarilyUnavailable:
+    case .notAuthenticated, .accountTemporarilyUnavailable, .networkUnavailable, .quotaExceeded:
       return true
     default:
       return false

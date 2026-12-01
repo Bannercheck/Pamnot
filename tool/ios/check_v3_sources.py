@@ -406,13 +406,22 @@ FETCH_ENDING_CASES = (
     "case .accountChange(let change):",
     "case .didFetchRecordZoneChanges(let fetched):",
 )
+# Only errors that stop the engine's whole fetch end it (fourth final fix wave F4): no account,
+# no sign-in, no network, no room. The engine retries a transient error itself, and one zone's
+# error (a zone deleted, a record changed on the server) leaves the rest of the fetch running.
 FETCH_ENDING_CODES = (
-    ".networkFailure",
-    ".networkUnavailable",
-    ".serviceUnavailable",
-    ".requestRateLimited",
     ".notAuthenticated",
     ".accountTemporarilyUnavailable",
+    ".networkUnavailable",
+    ".quotaExceeded",
+)
+FETCH_GOING_ON_CODES = (
+    ".zoneNotFound",
+    ".userDeletedZone",
+    ".serverRecordChanged",
+    ".networkFailure",
+    ".serviceUnavailable",
+    ".requestRateLimited",
 )
 
 
@@ -441,6 +450,9 @@ def check_fetch_ending():
         for error_code in FETCH_ENDING_CODES:
             if error_code not in helper:
                 fail(f"{name}: endsFetch must treat {error_code} as the end of a fetch")
+        for error_code in FETCH_GOING_ON_CODES:
+            if error_code in helper:
+                fail(f"{name}: endsFetch must not treat {error_code} as the end of a fetch")
         if "default:" not in helper:
             fail(f"{name}: endsFetch must end its switch with default:")
 
