@@ -102,20 +102,24 @@ void main() {
       expect(d.app.tasks.singleWhere((t) => t.id == 'st1').listId, 'home');
     });
 
-    test('taşımadan sonra tarihli düzenleme uygulanır; ardından gelen silme işareti yerel sürümü çakışma günlüğüne koyar',
+    test('taşımadan sonra tarihli düzenleme de görevi geri almaz (beşinci dalga F1): kopya çakışma günlüğüne',
         () async {
       final d = await afterMove();
       env.clock = env.clock.add(const Duration(minutes: 1));
       d.bridge.inbox.add(batchOf('t3', [sharedTask('own1', 'L1', 'st1', at: env.clock, title: 'Bob')]));
       await d.sync.syncNow();
-      expect(d.app.tasks.singleWhere((t) => t.id == 'st1').title, 'Bob');
+      final t = d.app.tasks.singleWhere((t) => t.id == 'st1');
+      expect(t.listId, 'home');
+      expect(t.title, 'Taşındı');
+      final copy = d.sync.conflicts.copies.singleWhere((c) => c.key == 'task:st1');
+      expect(TaskItem.fromJson(copy.payload.cast<String, Object?>()).title, 'Bob');
 
       env.clock = env.clock.add(const Duration(minutes: 1));
       d.bridge.inbox.add(batchOf('t4', [sharedTombstone('own1', 'L1', 'st1', env.clock)]));
       await d.sync.syncNow();
-      final copy = d.sync.conflicts.copies.singleWhere((c) => c.key == 'task:st1');
-      expect(TaskItem.fromJson(copy.payload.cast<String, Object?>()).title, 'Bob');
-      expect(d.bridge.pushed.where((r) => r.deleted), isEmpty);
+      expect(d.app.tasks.singleWhere((t) => t.id == 'st1').listId, 'home');
+      expect(d.sync.conflicts.copies.where((c) => c.key == 'task:st1'), hasLength(1));
+      expect(d.bridge.pushed.where((r) => r.zone.isShared), isEmpty);
     });
 
     test('görülen taşıma 30 gün sonra unutulur', () async {

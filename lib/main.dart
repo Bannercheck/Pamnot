@@ -85,6 +85,7 @@ Future<void> main() async {
   policy.directory = features.shares;
   features.sync
     ..onZonesRemoved = features.shares.zonesRemoved
+    ..isListShared = features.shares.isShared
     ..onTasksApplied = (before, after) =>
         unawaited(notifyAssignments(controller, assignmentNotes(before: before, after: after, me: features.sync.me)));
   // Sync waits for the meetings: before they are read the list looks empty.

@@ -22,6 +22,7 @@ import 'sync_files.dart';
 import 'sync_outbound.dart';
 import 'sync_record.dart';
 import 'sync_saved_state.dart';
+import 'zone_crossing.dart';
 import 'zone_ref.dart';
 
 export 'inbound_result.dart';
@@ -59,7 +60,10 @@ class SyncInbox {
     required this.conflicts,
     required this.clock,
     required this.saved,
+    this.listShared = _noneShared,
   });
+
+  static bool _noneShared(String listId) => false;
 
   final AppController app;
   final MeetingsController meetings;
@@ -70,6 +74,9 @@ class SyncInbox {
   /// Holds the records waiting for their list ([SyncSavedState.parked]) and
   /// the zones records left ([SyncSavedState.left]); saved by the caller.
   final SyncSavedState saved;
+
+  /// Whether this user shares their own list with the given local id.
+  final bool Function(String listId) listShared;
 
   /// Applies the records, server versions and removed zones of [batch],
   /// with the records parked earlier first. A task whose list is not here
@@ -119,9 +126,16 @@ class SyncInbox {
           if (r.type == RecordType.list && r.deleted) ?r.zone.localListId,
         for (final z in zones) ?z.localListId,
       });
+    // The tombstones of this batch, by record key and zone (fifth final fix
+    // wave F1: a move across a shared zone waits for them).
+    final dropped = <String, Set<ZoneRef>>{};
+    for (final r in decoded.records) {
+      if (r.deleted) (dropped[recordKey(r.type, r.id)] ??= {}).add(r.zone);
+    }
+    Crossing crossing(SyncRecord r) => crossingOf(r, index[recordKey(r.type, r.id)], dropped, saved, listShared);
     // A record moved to another zone: its tombstone in the zone it left
     // never deletes it (Final fix F1).
-    final liveZone = latestLive(decoded.records, refused: (r) => _refusal(r) != null);
+    final liveZone = latestLive(decoded.records, refused: (r) => _refusal(r) != null || crossing(r) != Crossing.move);
     for (final r in decoded.records) {
       final key = recordKey(r.type, r.id);
       final live = r.deleted ? liveZone[key] : null;
@@ -160,6 +174,21 @@ class SyncInbox {
             apply.remove(key);
             continue;
           case null:
+        }
+        switch (crossing(r)) {
+          case Crossing.move:
+            break;
+          case Crossing.wait:
+            debugPrint('Sync record waits for the tombstone of its move: $key');
+            park[key] = r;
+            apply.remove(key);
+            continue;
+          case Crossing.refuse:
+            // Never merged and nothing goes back: the version here stays.
+            debugPrint('Sync record refused: $key is in an unshared list here');
+            keepCopy(key, r.type, entry.updatedAt, r.updatedAt, r.payload);
+            apply.remove(key);
+            continue;
         }
       }
       if (r.deleted && entry != null && !entry.deleted && entry.zone == r.zone && saved.movedAt(key, r.zone) != null) {

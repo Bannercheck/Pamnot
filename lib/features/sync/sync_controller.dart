@@ -61,13 +61,25 @@ class SyncController extends ChangeNotifier {
   /// Called with the shared zones that disappeared (Task 27).
   void Function(List<String> removedZones)? onZonesRemoved;
 
+  /// Whether this user shares their list [listId] with others; set by the
+  /// sharing feature. Unset, no list of this user counts as shared.
+  bool Function(String listId)? isListShared;
+
   /// At most this many batches are taken in one round.
   static const _maxBatches = 1000;
 
   late final SyncOutbox _outbox =
       SyncOutbox(app: app, meetings: meetings, bridge: bridge, index: index, saved: _saved, clock: clock);
   late final SyncInbox _inbox =
-      SyncInbox(app: app, meetings: meetings, index: index, conflicts: conflicts, clock: clock, saved: _saved);
+      SyncInbox(
+    app: app,
+    meetings: meetings,
+    index: index,
+    conflicts: conflicts,
+    clock: clock,
+    saved: _saved,
+    listShared: (id) => isListShared?.call(id) ?? false,
+  );
 
   SyncState _state = SyncState.off;
   DateTime? _lastSync;
