@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../core/dates.dart';
+import '../../features/features.dart';
+import '../../features/sync/sync_settings_page.dart';
 import '../../l10n/strings.dart';
 import '../../models/settings.dart';
 import '../../services/handwriting.dart';
@@ -128,6 +130,7 @@ class SettingsPage extends StatelessWidget {
                     onChanged: (v) => set(st.copyWith(mondayFirst: v)),
                   ),
                 ]),
+                group(s.iCloud, [_SyncTile(app: app)]),
                 if (app.speech.isSupported) VoiceSettingsGroup(app: app),
                 if (app.calendar.isSupported) CalendarSettingsGroup(app: app),
                 group(s.notifications, [_NotificationTiles(app: app)]),
@@ -168,6 +171,34 @@ class SettingsPage extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The iCloud row: the sync status in short; a tap opens Settings > iCloud.
+class _SyncTile extends StatelessWidget {
+  const _SyncTile({required this.app});
+
+  final AppController app;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final sync = Features.of(context).sync;
+    return ListenableBuilder(
+      listenable: sync,
+      builder: (context, _) {
+        final summary = sync.bridge.isSupported
+            ? syncStatusSummary(s, sync.status, app.now())
+            : (icon: Icons.cloud_off_outlined, text: s.syncUnsupported);
+        return ListTile(
+          leading: Icon(summary.icon),
+          title: Text(s.syncTitle),
+          subtitle: Text(summary.text),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SyncSettingsPage())),
+        );
+      },
     );
   }
 }

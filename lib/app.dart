@@ -5,6 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'features/features.dart';
 import 'features/overdue/overdue_inbox.dart';
+import 'features/sync/account_prompt.dart';
 import 'services/launch_actions.dart';
 import 'state/app_controller.dart';
 import 'state/app_scope.dart';
@@ -12,7 +13,7 @@ import 'theme/pamnot_theme.dart';
 import 'ui/home_shell.dart';
 
 class PamnotApp extends StatefulWidget {
-  const PamnotApp({super.key, required this.controller, this.features, this.overdueInbox});
+  const PamnotApp({super.key, required this.controller, this.features, this.overdueInbox, this.syncReady});
 
   final AppController controller;
 
@@ -23,6 +24,11 @@ class PamnotApp extends StatefulWidget {
   /// resume. Null (tests) applies nothing.
   final OverdueInbox? overdueInbox;
 
+  /// Completes with whether the documents sync reads (the meetings) were
+  /// loaded; sync is not resumed before, nor at all when false. Null means
+  /// ready.
+  final Future<bool>? syncReady;
+
   @override
   State<PamnotApp> createState() => _PamnotAppState();
 }
@@ -30,6 +36,7 @@ class PamnotApp extends StatefulWidget {
 class _PamnotAppState extends State<PamnotApp> with WidgetsBindingObserver {
   late final AppLifecycleListener _lifecycle;
   late Features _features = _resolveFeatures();
+  final _navigatorKey = GlobalKey<NavigatorState>();
 
   Features _resolveFeatures() => widget.features ?? Features.local(widget.controller);
 
@@ -40,7 +47,11 @@ class _PamnotAppState extends State<PamnotApp> with WidgetsBindingObserver {
     _lifecycle = AppLifecycleListener(
       // Save before the OS may suspend or kill the app.
       onInactive: () => unawaited(widget.controller.flush()),
-      onHide: () => unawaited(widget.controller.flush()),
+      onHide: () {
+        unawaited(widget.controller.flush());
+        // Changes still gathering for iCloud go now, not after the delay.
+        unawaited(_features.sync.flush());
+      },
       onResume: () {
         widget.controller.refreshDay();
         // Alarm permission may have changed in the system Settings.
@@ -54,8 +65,16 @@ class _PamnotAppState extends State<PamnotApp> with WidgetsBindingObserver {
         // Tasks closed from a final notice meanwhile.
         final inbox = widget.overdueInbox;
         if (inbox != null) unawaited(applyOverdueInbox(widget.controller, inbox));
+        // iCloud: send and take what changed meanwhile.
+        unawaited(_resumeSync());
       },
     );
+  }
+
+  Future<void> _resumeSync() async {
+    final ready = widget.syncReady;
+    if (ready != null && !await ready) return;
+    if (mounted) await _features.sync.onResume();
   }
 
   @override
@@ -100,6 +119,7 @@ class _PamnotAppState extends State<PamnotApp> with WidgetsBindingObserver {
           final app = AppScope.of(context, {Slice.settings});
           return MaterialApp(
             title: 'Pamnot',
+            navigatorKey: _navigatorKey,
             debugShowCheckedModeBanner: false,
             theme: PamnotTheme.light(),
             darkTheme: PamnotTheme.dark(),
@@ -108,9 +128,13 @@ class _PamnotAppState extends State<PamnotApp> with WidgetsBindingObserver {
             supportedLocales: const [Locale('tr'), Locale('en')],
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
             // iOS Bold Text does not reach a bundled font on its own.
-            builder: (context, child) => MediaQuery.boldTextOf(context)
-                ? Theme(data: PamnotTheme.bolder(Theme.of(context)), child: child!)
-                : child!,
+            builder: (context, child) => SyncAccountPrompt(
+              sync: _features.sync,
+              navigatorKey: _navigatorKey,
+              child: MediaQuery.boldTextOf(context)
+                  ? Theme(data: PamnotTheme.bolder(Theme.of(context)), child: child!)
+                  : child!,
+            ),
             home: const HomeShell(),
           );
         }),
