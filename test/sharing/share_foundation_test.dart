@@ -297,7 +297,8 @@ void main() {
       expect(policy.me, '');
       expect(policy.alertsHere(t), isTrue);
       expect(assignmentNotes(before: [t], after: [t], me: '_me'), isEmpty);
-      expect(assignedToMe([t], '_b'), isEmpty);
+      // Task 28 filled in assignedToMe: an open task assigned to '_b'.
+      expect(assignedToMe([t], '_b'), [t]);
 
       final app = AppController(store: MemoryStore(), policy: policy);
       final f = Features(app: app, shareBridge: FakeShareBridge());
