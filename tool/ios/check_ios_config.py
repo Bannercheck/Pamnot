@@ -8,7 +8,9 @@ the meeting bridge's registration and its App Intent ("meeting"), the Reduce Tra
 AlarmKit bridge (channel 'app.pamnot/alarm'), its permission text, button titles and registration,
 the calendar permission texts (iOS 17+ full access and the iOS 16 key), and the Picture in
 Picture bridge for the guide video (channel 'app.pamnot/pip'), its registration and the one
-background mode (UIBackgroundModes exactly ["audio"]; meeting listening and the guide video's PiP).
+background modes (UIBackgroundModes exactly audio, fetch and remote-notification in any order:
+meeting listening and the guide video's PiP; iCloud sync's app refresh task and silent pushes)
+and the one permitted background task identifier (app.pamnot.sync.refresh).
 Standard library only. Prints every failure and exits 1; prints `ios config ok` on success.
 
 Usage: python3 tool/ios/check_ios_config.py
@@ -67,7 +69,10 @@ FORBIDDEN_INFO_KEYS = (
 # Meeting listening keeps going with the screen locked (iOS shows its microphone indicator) and
 # starts only from the user's "Dinlemeyi başlat" tap or the Listen to Meeting intent; the guide
 # video's Picture in Picture also needs it (muted). Voice tasks never listen in the background.
-EXPECTED_BACKGROUND_MODES = ["audio"]
+# iCloud sync: "fetch" for its BGAppRefreshTask, "remote-notification" for CloudKit's silent
+# pushes (no notification permission is asked for). Compared in any order.
+EXPECTED_BACKGROUND_MODES = ["audio", "fetch", "remote-notification"]
+EXPECTED_BG_TASK_IDS = ["app.pamnot.sync.refresh"]
 EXPECTED_URL_TYPE = {
     "CFBundleTypeRole": "Editor",
     "CFBundleURLName": "app.pamnot.pamnot",
@@ -151,9 +156,14 @@ def check_info_plist():
     for key in INFO_KEYS:
         if info.get(key) != PERMISSION_TEXT["en"][key]:
             fail(f"Info.plist: {key} must be the English permission text, found {info.get(key)!r}")
-    if info.get("UIBackgroundModes") != EXPECTED_BACKGROUND_MODES:
-        fail(f"Info.plist: UIBackgroundModes must be exactly {EXPECTED_BACKGROUND_MODES!r}, "
-             f"found {info.get('UIBackgroundModes')!r}")
+    modes = info.get("UIBackgroundModes")
+    if not isinstance(modes, list) or sorted(map(str, modes)) != sorted(EXPECTED_BACKGROUND_MODES) \
+            or len(modes) != len(EXPECTED_BACKGROUND_MODES):
+        fail(f"Info.plist: UIBackgroundModes must be exactly {EXPECTED_BACKGROUND_MODES!r} "
+             f"(any order), found {modes!r}")
+    if info.get("BGTaskSchedulerPermittedIdentifiers") != EXPECTED_BG_TASK_IDS:
+        fail(f"Info.plist: BGTaskSchedulerPermittedIdentifiers must be {EXPECTED_BG_TASK_IDS!r}, "
+             f"found {info.get('BGTaskSchedulerPermittedIdentifiers')!r}")
     for key in FORBIDDEN_INFO_KEYS:
         if key in info:
             fail(f"Info.plist: {key} must not be present")

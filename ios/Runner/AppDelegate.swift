@@ -13,6 +13,10 @@ import flutter_local_notifications
     // flutter_local_notifications: FlutterAppDelegate forwards UNUserNotificationCenterDelegate
     // calls to plugins, so foreground presentation and notification taps reach the plugin.
     UNUserNotificationCenter.current().delegate = self as UNUserNotificationCenterDelegate
+    // iCloud sync in the background: the refresh task must be registered before launch ends.
+    // Silent pushes need no notification permission; none is asked for here.
+    PamnotSyncBackground.registerTasks()
+    application.registerForRemoteNotifications()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
