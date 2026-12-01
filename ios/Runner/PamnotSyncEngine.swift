@@ -34,7 +34,7 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
   var account = "unknown"
   var me = ""
   var lastSync: Int64?
-  private var lastError: String?
+  var lastError: String?
   private var signal: (@Sendable (String) -> Void)?
   private var lastOperation: Task<Void, Never>?
   /// Batches the inbox could not take (a full disk), oldest first, each with what may happen only
