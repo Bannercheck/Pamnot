@@ -29,8 +29,16 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
   /// Created on first use: a missing iCloud entitlement must not stop the app from launching.
   private lazy var container = CKContainer(identifier: "iCloud.app.pamnot")
   var engine: CKSyncEngine?
-  /// Set by an account change: nothing is sent until Dart calls `reset` or `start`.
-  var sendingPaused = false
+  /// Set by an account change: nothing is sent until Dart calls `reset` or `start`. Kept on disk
+  /// so a background run after a relaunch does not send either.
+  var sendingPaused = false {
+    didSet { saveBackgroundFlags() }
+  }
+  /// Whether the user turned sync on (Dart's `start`/`setEnabled`). Kept on disk for the
+  /// background paths, which run without Dart.
+  private lazy var syncEnabled = store.backgroundFlags().enabled
+  /// Batches stored in the inbox since launch; a silent push compares it to answer `.newData`.
+  private(set) var storedBatches = 0
   var account = "unknown"
   var me = ""
   var lastSync: Int64?
@@ -115,6 +123,57 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
     try await exclusive { try await self.fetchAndSend() }
   }
 
+  // MARK: - Background (PamnotSyncBackground, no Dart)
+
+  func isSyncEnabled() -> Bool {
+    syncEnabled
+  }
+
+  /// Fetches what iCloud has into the inbox. False when sync is off (nothing touches the
+  /// network), there is no account, or the fetch failed or was cancelled.
+  func fetchNow() async -> Bool {
+    await inBackground { engine in try await engine.fetchChanges() }
+  }
+
+  /// Sends what waits in the outbox (nothing while an account change waits for Dart).
+  func sendNow() async -> Bool {
+    await inBackground { engine in try await engine.sendChanges() }
+  }
+
+  /// Cancelling the calling task cancels the engine's operations, so an expiring background task
+  /// ends quickly.
+  private func inBackground(_ work: @escaping @Sendable (CKSyncEngine) async throws -> Void) async -> Bool {
+    await withTaskCancellationHandler {
+      (try? await exclusive { await self.runInBackground(work) }) ?? false
+    } onCancel: {
+      Task { await self.cancelOperations() }
+    }
+  }
+
+  private func runInBackground(_ work: @escaping @Sendable (CKSyncEngine) async throws -> Void) async -> Bool {
+    guard syncEnabled else { return false }
+    if engine == nil {
+      await refreshAccount()
+      // Unlike `start`, an account change still waiting for Dart keeps sending paused.
+      sendingPaused = store.backgroundFlags().sendingPaused
+      await openEngine()
+    }
+    guard let engine, account == "available" else { return false }
+    lastError = nil
+    flushUndelivered()
+    do {
+      try await work(engine)
+      return true
+    } catch {
+      if !(error is CancellationError), (error as? CKError)?.code != .operationCancelled { note(error) }
+      return false
+    }
+  }
+
+  private func cancelOperations() async {
+    await engine?.cancelOperations()
+  }
+
   /// Deletes every Pamnot zone of the private database, then the local sync files.
   func deleteCloudData() async throws {
     try await exclusive { try await self.deleteAllZones() }
@@ -141,9 +200,19 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
   }
 
   private func startEngine(enabled: Bool) async {
+    syncEnabled = enabled
     await refreshAccount()
-    sendingPaused = false
-    guard enabled, account == "available" else {
+    sendingPaused = false  // Also saves `syncEnabled` to disk.
+    guard enabled else {
+      await releaseEngine()
+      return
+    }
+    await openEngine()
+  }
+
+  /// Starts the engine when the account is available; releases it otherwise.
+  private func openEngine() async {
+    guard account == "available" else {
       await releaseEngine()
       return
     }
@@ -245,6 +314,13 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
     engine.state.add(pendingDatabaseChanges: missing.map { .saveZone(CKRecordZone(zoneID: SyncZone.id($0))) })
   }
 
+  private func saveBackgroundFlags() {
+    let flags = PamnotSyncStore.BackgroundFlags(enabled: syncEnabled, sendingPaused: sendingPaused)
+    guard (try? store.saveBackgroundFlags(flags)) != nil else {
+      return log.error("sync background flags not saved")
+    }
+  }
+
   func note(_ error: Error) {
     lastError = SyncRecordCodec.statusError(error)
     log.error("sync error \((error as? CKError)?.code.rawValue ?? -1, privacy: .public)")
@@ -273,6 +349,7 @@ actor PamnotSyncEngine: CKSyncEngineDelegate {
           return emit("status")
         }
         stored = true
+        storedBatches += 1
       }
       undelivered.removeFirst()
       next.commit()

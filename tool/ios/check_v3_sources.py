@@ -13,7 +13,10 @@ are also blanked for the code-shape rules):
 6. Every `FlutterError(code: "...")` uses one of the fixed codes in ERROR_CODES.
 7. REQUIRED (file -> strings that must appear) and FORBIDDEN (file -> strings that
    must not appear) tables, filled in by the v3 Swift tasks.
-8. Runner.entitlements names the iCloud container iCloud.app.pamnot and CloudKit.
+8. Runner.entitlements names the iCloud container iCloud.app.pamnot and CloudKit, and has
+   aps-environment (CloudKit's silent pushes).
+9. AppDelegate.swift registers the background sync task and remote notifications in
+   didFinishLaunchingWithOptions, before it returns.
 
 Dart: no `debugPrint(` line in lib/features/**/*.dart interpolates a value whose
 name contains title, body, text, payload or name.
@@ -45,6 +48,7 @@ V3_SWIFT = [
     "PamnotSyncStore.swift",
     "PamnotSyncRecords.swift",
     "PamnotSyncEngineEvents.swift",
+    "PamnotSyncBackground.swift",
 ]
 
 # File name -> strings that must appear (after comments are removed).
@@ -91,6 +95,11 @@ REQUIRED = {
         # (system fields, outbox) wait until Dart has it.
         "private var undelivered",
         "func deliver(_ batch: [String: Any], then commit:",
+        # The background paths (silent push, app refresh) work without Dart: whether sync is on
+        # and whether sending waits for an account decision are kept on disk.
+        "func fetchNow() async -> Bool",
+        "func sendNow() async -> Bool",
+        "store.saveBackgroundFlags(",
     ],
     # The engine's events (split out to keep each file under 400 lines).
     "PamnotSyncEngineEvents.swift": [
@@ -125,6 +134,27 @@ REQUIRED = {
         '"deleteCloudData"',
         '"reset"',
         "resolvingSymlinksInPath",
+        # Silent pushes reach the plugin as an application delegate.
+        "registrar.addApplicationDelegate(",
+        "didReceiveRemoteNotification",
+        "PamnotSyncBackground.handleRemoteNotification(",
+    ],
+    # Silent pushes and the app refresh task (design §5): no Dart needed, no permission asked.
+    "PamnotSyncBackground.swift": [
+        "import BackgroundTasks",
+        "BGTaskScheduler",
+        '"app.pamnot.sync.refresh"',
+        "CKNotification(fromRemoteNotificationDictionary:",
+        "setTaskCompleted",
+        "expirationHandler",
+        "BGAppRefreshTaskRequest",
+        "earliestBeginDate",
+        "didEnterBackgroundNotification",
+        ".fetchNow()",
+        ".sendNow()",
+        ".newData",
+        ".noData",
+        ".failed",
     ],
 }
 
@@ -141,6 +171,10 @@ REQUIRED_IN_FUNCTION = {
         # Fetched system fields are stored only after the batch reached the inbox.
         "handleFetched": ["then:"],
     },
+    "PamnotSyncBackground.swift": {
+        # A push that is not from CloudKit is left alone.
+        "handleRemoteNotification": ["return false"],
+    },
 }
 
 # File name -> strings that must not appear (after comments are removed).
@@ -151,6 +185,8 @@ FORBIDDEN = {
     "PamnotMeetingPlugin.swift": MEETING_FORBIDDEN,
     # `start` used to download the model and open the microphone in one step.
     "MeetingTranscription.swift": MEETING_FORBIDDEN + ["static func start("],
+    # Silent pushes need no permission; the user is never asked for notifications here.
+    "PamnotSyncBackground.swift": ["requestAuthorization"],
 }
 
 # Runner.entitlements: the iCloud container and CloudKit (design §5.4).
@@ -158,7 +194,16 @@ ENTITLEMENTS = RUNNER / "Runner.entitlements"
 REQUIRED_ENTITLEMENTS = {
     "com.apple.developer.icloud-container-identifiers": ["iCloud.app.pamnot"],
     "com.apple.developer.icloud-services": ["CloudKit"],
+    "aps-environment": "development",
 }
+
+APP_DELEGATE = RUNNER / "AppDelegate.swift"
+# Calls didFinishLaunchingWithOptions must make before it returns (BGTaskScheduler requires the
+# task to be registered before launch finishes).
+APP_DELEGATE_LAUNCH_CALLS = (
+    "PamnotSyncBackground.registerTasks()",
+    "application.registerForRemoteNotifications()",
+)
 
 ERROR_CODES = {"bad_args", "unsupported", "no_account", "busy", "not_found", "failed"}
 
@@ -285,6 +330,25 @@ def check_entitlements():
             fail(f"Runner.entitlements: {key} must be {expected}, found {entitlements.get(key)!r}")
 
 
+def check_app_delegate():
+    try:
+        code = strip_swift_comments(APP_DELEGATE.read_text(encoding="utf-8"))
+    except (FileNotFoundError, UnicodeDecodeError) as error:
+        fail(f"AppDelegate.swift: unreadable ({error})")
+        return
+    body = function_body(code, "application")
+    if body is None or "didFinishLaunchingWithOptions" not in code:
+        fail("AppDelegate.swift: didFinishLaunchingWithOptions not found")
+        return
+    end = body.find("return super.application(")
+    for call in APP_DELEGATE_LAUNCH_CALLS:
+        at = body.find(call)
+        if at == -1:
+            fail(f"AppDelegate.swift: didFinishLaunchingWithOptions must call {call}")
+        elif end != -1 and at > end:
+            fail(f"AppDelegate.swift: {call} must come before didFinishLaunchingWithOptions returns")
+
+
 def check_dart_logging():
     if not FEATURES.is_dir():
         return
@@ -307,6 +371,7 @@ def main():
         check_swift_file(name)
     check_tables()
     check_entitlements()
+    check_app_delegate()
     check_dart_logging()
     if failures:
         for message in failures:

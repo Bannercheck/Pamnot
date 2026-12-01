@@ -11,7 +11,8 @@ import UIKit
 /// - `take {max: 1...500}` → `{token, records, conflicts, removedZones, sent, failed, account?}`;
 ///   `ack {token}` drops what that `take` returned.
 /// - `syncNow`, `setEnabled {enabled}`, `deleteCloudData`, `reset`.
-/// The engine calls Dart's `signal` with "inbox" or "status". Shared zones (`shared:…`) are not
+/// The engine calls Dart's `signal` with "inbox" or "status". Silent pushes reach this plugin as an
+/// application delegate and go to `PamnotSyncBackground`. Shared zones (`shared:…`) are not
 /// supported yet: `unsupported`.
 final class PamnotSyncPlugin: NSObject, FlutterPlugin {
   static let shared = PamnotSyncPlugin()
@@ -37,6 +38,8 @@ final class PamnotSyncPlugin: NSObject, FlutterPlugin {
     let channel = FlutterMethodChannel(name: "app.pamnot/sync", binaryMessenger: registrar.messenger())
     shared.channel = channel
     registrar.addMethodCallDelegate(shared, channel: channel)
+    // Silent pushes (`application(_:didReceiveRemoteNotification:fetchCompletionHandler:)`).
+    registrar.addApplicationDelegate(shared)
     Task {
       await PamnotSyncEngine.shared.setSignal { name in
         Task { @MainActor in PamnotSyncPlugin.shared.channel?.invokeMethod("signal", arguments: name) }
@@ -99,6 +102,16 @@ final class PamnotSyncPlugin: NSObject, FlutterPlugin {
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  // MARK: - Application delegate
+
+  /// CloudKit's silent pushes; any other notification is left to other plugins (false).
+  func application(
+    _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+    fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+  ) -> Bool {
+    PamnotSyncBackground.handleRemoteNotification(userInfo, completion: completionHandler)
   }
 
   // MARK: - Answers

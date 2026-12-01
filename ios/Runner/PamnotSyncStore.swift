@@ -11,6 +11,8 @@ import Foundation
 /// - `sysfields/<sha256>`: the record's CloudKit system fields (its change tag).
 /// - `inbox/<20 digits>.json`: batches for Dart, oldest first.
 /// - `zones.json`: the zones known to exist in iCloud.
+/// - `background.json`: whether sync is on and whether sending waits for an account decision,
+///   for the background paths that run without Dart (`PamnotSyncBackground`).
 ///
 /// Files are named after the SHA-256 of `<zone>/<recordName>`, never after user text. Only
 /// `outbox/` and `inbox/` hold user text. Incoming ink is copied to `Caches/pamnot-sync/in/`.
@@ -20,6 +22,7 @@ final class PamnotSyncStore {
 
   private static let stateFile = "state-private.json"
   private static let zonesFile = "zones.json"
+  private static let backgroundFile = "background.json"
   private static let inboxDigits = 20
   /// An incoming ink file larger than this is not passed on.
   static let maxAssetBytes = 50 * 1024 * 1024
@@ -71,6 +74,26 @@ final class PamnotSyncStore {
   func saveKnownZones(_ zones: Set<String>) throws {
     try prepare()
     try write(JSONEncoder().encode(zones.sorted()), to: base.appendingPathComponent(Self.zonesFile))
+  }
+
+  // MARK: - Background flags
+
+  /// What the background paths need to know without Dart. Missing or unreadable: sync off.
+  struct BackgroundFlags: Codable, Equatable {
+    var enabled = false
+    var sendingPaused = false
+  }
+
+  func backgroundFlags() -> BackgroundFlags {
+    guard let data = try? Data(contentsOf: base.appendingPathComponent(Self.backgroundFile)),
+      let flags = try? JSONDecoder().decode(BackgroundFlags.self, from: data)
+    else { return BackgroundFlags() }
+    return flags
+  }
+
+  func saveBackgroundFlags(_ flags: BackgroundFlags) throws {
+    try prepare()
+    try write(JSONEncoder().encode(flags), to: base.appendingPathComponent(Self.backgroundFile))
   }
 
   // MARK: - Outbox
