@@ -137,4 +137,20 @@ void main() {
     expect(find.text('En az bir liste kalmalı.'), findsOneWidget);
     await shutdownMatrix(tester, c);
   });
+
+  testWidgets('son düzeltme F3: taşınacak paylaşılmayan liste yoksa sil düğmesi devre dışı ve nedeni yazılı',
+      (tester) async {
+    final c = await matrixController(tester);
+    for (final id in ['work', 'school', 'shopping', 'home']) {
+      c.deleteList(id);
+    }
+    c.applyRemote(const RemoteBatch(lists: [TaskList(id: 'shared:o1:L1', name: 'Ortak', order: -1)]));
+    await pumpMatrix(tester, c);
+    await tester.longPress(tab('personal'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ButtonStyleButton>(deleteButton()).onPressed, isNull);
+    expect(find.text('Görevleri taşınabilecek paylaşılmayan başka bir liste yok.'), findsOneWidget);
+    expect(find.text('En az bir liste kalmalı.'), findsNothing);
+    await shutdownMatrix(tester, c);
+  });
 }

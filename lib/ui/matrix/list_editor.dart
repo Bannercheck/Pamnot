@@ -231,7 +231,10 @@ class _ListEditorState extends State<_ListEditor> {
             if (!_isNew && !_isReceived && !canDelete)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text(s.lastListNote, style: t.textTheme.bodySmall?.copyWith(color: c.onSurfaceVariant)),
+                child: Text(
+                  _app.lists.length < 2 ? s.lastListNote : s.listNoMoveTarget,
+                  style: t.textTheme.bodySmall?.copyWith(color: c.onSurfaceVariant),
+                ),
               ),
           ],
         ),

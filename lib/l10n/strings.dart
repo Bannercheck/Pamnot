@@ -480,6 +480,9 @@ class S {
   // Final fix
   /// The card menu's action for a finished task (it un-finishes it).
   String get markUndone => _('Bitmedi olarak işaretle', 'Mark as not done');
+  /// Why a list cannot be deleted when every other list is shared.
+  String get listNoMoveTarget => _('Görevleri taşınabilecek paylaşılmayan başka bir liste yok.',
+      'There is no other unshared list to move the tasks to.');
 
   // Final fix (v3): iCloud data deleted elsewhere, account answer, archives
   String get syncCloudRemoved => _(
