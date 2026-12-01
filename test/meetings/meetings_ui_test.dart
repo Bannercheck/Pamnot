@@ -361,29 +361,34 @@ void main() {
     await shutdown(tester);
   });
 
-  testWidgets('F1: toplantı dinlenirken sesli görev isteği ekranı duraklatılmış açar; mikrofon açılmaz', (tester) async {
+  testWidgets('F1: toplantı dinlenirken sesli görev isteği yok sayılır; sesli görev ekranı açılmaz, mikrofon açılmaz', (tester) async {
     await boot(tester);
     meetingRequests.value++;
     await tester.pumpAndSettle();
     expect(find.byType(MeetingListenPage), findsOneWidget);
     expect(engine.starts, 1);
 
-    voiceRequests.value = VoiceRequest.listen;
-    await tester.pumpAndSettle();
-    expect(voiceRequests.value, isNull);
-    expect(find.byType(VoiceCapturePage), findsOneWidget);
-    expect(speech.calls.where((c) => c.startsWith('start')), isEmpty);
-
-    // The shortcut again while the paused screen shows: still no listening.
-    voiceRequests.value = VoiceRequest.listen;
-    await tester.pumpAndSettle();
+    for (final request in VoiceRequest.values) {
+      voiceRequests.value = request;
+      await tester.pumpAndSettle();
+      expect(voiceRequests.value, isNull);
+      expect(find.byType(VoiceCapturePage), findsNothing);
+      expect(VoiceCapturePage.isOpen, isFalse);
+    }
     expect(speech.calls.where((c) => c.startsWith('start')), isEmpty);
     expect(engine.starts, 1);
+    expect(find.byType(MeetingListenPage), findsOneWidget);
+    await finishListening(tester);
+    expect(MeetingListenPage.isOpen, isFalse);
+
+    // After the meeting screen closes, the voice task flow is unchanged.
+    voiceRequests.value = VoiceRequest.listen;
+    await tester.pumpAndSettle();
+    expect(find.byType(VoiceCapturePage), findsOneWidget);
+    expect(speech.listening, isTrue);
     await tester.tap(find.byKey(const Key('voice-close')));
     await tester.pumpAndSettle();
     expect(VoiceCapturePage.isOpen, isFalse);
-    await finishListening(tester);
-    expect(MeetingListenPage.isOpen, isFalse);
     await shutdown(tester);
   });
 

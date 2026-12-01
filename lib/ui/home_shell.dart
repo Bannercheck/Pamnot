@@ -104,13 +104,16 @@ class _HomeShellState extends State<HomeShell> {
   /// shortcut while the screen is showing goes to it: it listens again if it
   /// waits for a tap (paused), and is ignored while it listens, previews or
   /// is being corrected. A link while it is showing changes nothing.
-  /// While a meeting is being listened to, the microphone is the meeting's:
-  /// the screen opens paused and a shortcut does not make it listen.
+  /// While the meeting listening screen is open the microphone is the
+  /// meeting's: every voice request is ignored and the voice screen is not
+  /// opened (symmetric with [_onMeetingRequest]), so its microphone button
+  /// cannot start a second engine on the same audio session.
   void _onVoiceRequest() {
     final request = voiceRequests.value;
     if (request == null || !mounted) return;
     voiceRequests.value = null;
-    final listen = request == VoiceRequest.listen && !MeetingListenPage.isOpen;
+    if (MeetingListenPage.isOpen) return;
+    final listen = request == VoiceRequest.listen;
     if (VoiceCapturePage.isOpen) {
       if (listen) VoiceCapturePage.requestAgain();
       return;
