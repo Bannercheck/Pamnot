@@ -7,10 +7,18 @@ import 'assignment.dart';
 import 'assignee_avatar.dart';
 import 'share_models.dart';
 
-/// [t] after it moved to [listId]: on a list that is not shared nobody can
-/// be assigned, so the assignee and who assigned it are cleared.
-TaskItem assignmentAfterMove(TaskItem t, String listId, ShareDirectory dir) =>
-    t.assigneeId == null && t.assignedBy == null || dir.isShared(listId) ? t : withAssignee(t, null, dir.me);
+/// [t] after it moved to [listId]: a task can be assigned only to someone
+/// who accepted [listId]'s share, so on a list that is not shared, or when
+/// the assignee is not an accepted participant there, the assignee and who
+/// assigned it are cleared. Otherwise [t] is returned as is.
+TaskItem assignmentAfterMove(TaskItem t, String listId, ShareDirectory dir) {
+  if (t.assigneeId == null && t.assignedBy == null) return t;
+  final info = dir.infoFor(listId);
+  if (info == null) return withAssignee(t, null, dir.me);
+  final id = t.assigneeId;
+  if (id == null || id.isEmpty || info.assignable.any((p) => p.id == id)) return t;
+  return withAssignee(t, null, dir.me);
+}
 
 /// The task editor's "Assignee" row: "No one" and every participant of the
 /// shared list [listId] who accepted; invitees still pending are shown

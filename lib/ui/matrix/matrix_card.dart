@@ -327,7 +327,7 @@ Future<void> pickListAndMove(BuildContext context, AppController app, TaskItem t
   );
   if (target == null) return;
   app.moveTask(task.id, listId: target.id);
-  // Nobody is assigned on a list that is not shared.
+  // Keep the assignee only if they accepted the target list's share.
   final moved = app.tasks.where((t) => t.id == task.id).firstOrNull;
   if (moved != null) {
     final cleared = assignmentAfterMove(moved, target.id, shares);

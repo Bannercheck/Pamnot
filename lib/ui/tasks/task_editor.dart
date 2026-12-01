@@ -143,7 +143,7 @@ class _TaskEditorState extends State<TaskEditor> {
       return;
     }
     var edited = _t.copyWith(title: title, notes: _notes.text.trim());
-    // Moved to a list that is not shared: nobody is assigned there.
+    // Moved to another list: keep the assignee only if they accepted its share.
     if (edited.listId != widget.task.listId) {
       edited = assignmentAfterMove(edited, edited.listId, Features.of(context).shares);
     }
