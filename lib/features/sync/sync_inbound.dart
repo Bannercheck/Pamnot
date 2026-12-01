@@ -63,7 +63,7 @@ class SyncInbox {
     this.listShared = _noneShared,
   });
 
-  static bool _noneShared(String listId) => false;
+  static bool? _noneShared(String listId) => false;
 
   final AppController app;
   final MeetingsController meetings;
@@ -75,8 +75,9 @@ class SyncInbox {
   /// the zones records left ([SyncSavedState.left]); saved by the caller.
   final SyncSavedState saved;
 
-  /// Whether this user shares their own list with the given local id.
-  final bool Function(String listId) listShared;
+  /// Whether this user shares their own list with the given local id; null
+  /// when that is not known.
+  final bool? Function(String listId) listShared;
 
   /// Applies the records, server versions and removed zones of [batch],
   /// with the records parked earlier first. A task whose list is not here
@@ -135,7 +136,7 @@ class SyncInbox {
     Crossing crossing(SyncRecord r) => crossingOf(r, index[recordKey(r.type, r.id)], dropped, saved, listShared);
     // A record moved to another zone: its tombstone in the zone it left
     // never deletes it (Final fix F1).
-    final liveZone = latestLive(decoded.records, refused: (r) => _refusal(r) != null || crossing(r) != Crossing.move);
+    final liveZone = latestLive(decoded.records, refused: (r) => _refusal(r) != null || crossing(r) == Crossing.wait);
     for (final r in decoded.records) {
       final key = recordKey(r.type, r.id);
       final live = r.deleted ? liveZone[key] : null;
@@ -183,11 +184,17 @@ class SyncInbox {
             park[key] = r;
             apply.remove(key);
             continue;
-          case Crossing.refuse:
-            // Never merged and nothing goes back: the version here stays.
-            debugPrint('Sync record refused: $key is in an unshared list here');
-            keepCopy(key, r.type, entry.updatedAt, r.updatedAt, r.payload);
-            apply.remove(key);
+          case Crossing.take:
+            // Moved by this account's other device into a zone others see:
+            // taken as it came; an unsent edit here is never merged into it
+            // (it would go there), it is kept as a conflict copy.
+            final mine = entry.dirty ? _localRecord(r.type, r.id, snap[key], entry) : null;
+            if (mine != null) {
+              debugPrint('Sync record moved as it came: $key');
+              keepCopy(key, r.type, mine.updatedAt, r.updatedAt, mine.payload);
+            }
+            apply[key] = r;
+            repush.remove(key);
             continue;
         }
       }

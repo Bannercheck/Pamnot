@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pamnot/features/sync/sync_bridge.dart';
 import 'package:pamnot/features/sync/zone_ref.dart';
-import 'package:pamnot/models/task.dart';
 
 import '../support/sync_harness.dart';
 import '../support/sync_records.dart';
@@ -102,7 +101,7 @@ void main() {
       expect(d.app.tasks.singleWhere((t) => t.id == 'st1').listId, 'home');
     });
 
-    test('taşımadan sonra tarihli düzenleme de görevi geri almaz (beşinci dalga F1): kopya çakışma günlüğüne',
+    test('taşımadan sonra tarihli düzenleme de görevi geri almaz (beşinci dalga F1; son düzeltme F1: bekler)',
         () async {
       final d = await afterMove();
       env.clock = env.clock.add(const Duration(minutes: 1));
@@ -111,14 +110,15 @@ void main() {
       final t = d.app.tasks.singleWhere((t) => t.id == 'st1');
       expect(t.listId, 'home');
       expect(t.title, 'Taşındı');
-      final copy = d.sync.conflicts.copies.singleWhere((c) => c.key == 'task:st1');
-      expect(TaskItem.fromJson(copy.payload.cast<String, Object?>()).title, 'Bob');
+      // Parked: the tombstone in 'home' never comes, so it waits.
+      expect(d.sync.conflicts.copies, isEmpty);
 
+      // A later tombstone in its own zone replaces the parked version.
       env.clock = env.clock.add(const Duration(minutes: 1));
       d.bridge.inbox.add(batchOf('t4', [sharedTombstone('own1', 'L1', 'st1', env.clock)]));
       await d.sync.syncNow();
       expect(d.app.tasks.singleWhere((t) => t.id == 'st1').listId, 'home');
-      expect(d.sync.conflicts.copies.where((c) => c.key == 'task:st1'), hasLength(1));
+      expect(d.app.tasks.singleWhere((t) => t.id == 'st1').title, 'Taşındı');
       expect(d.bridge.pushed.where((r) => r.zone.isShared), isEmpty);
     });
 

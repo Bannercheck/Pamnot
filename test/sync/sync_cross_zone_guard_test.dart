@@ -38,10 +38,18 @@ void main() {
   }
 
   group('F1: paylaşılan bölgeden gelen kayıt, paylaşılmayan özel listedeki görevi almaz', () {
-    test('temiz yerel görev: reddedilir, yerel kalır, gelen çakışma günlüğüne, hiçbir şey gönderilmez', () async {
+    test('temiz yerel görev: bekler, yerel kalır, hiçbir şey gönderilmez; 30 gün sonra çakışma günlüğüne', () async {
       final d = await synced();
       env.clock = env.clock.add(const Duration(minutes: 1));
       d.bridge.inbox.add(batchOf('t1', [sharedTask('own1', 'L1', 'a1', at: env.clock, title: 'Saldırgan')]));
+      await d.sync.syncNow();
+      await d.settle();
+      expectLocalKept(d);
+      expect(d.bridge.pushed, isEmpty);
+      expect(d.sync.conflicts.copies, isEmpty);
+
+      env.clock = env.clock.add(const Duration(days: 31));
+      d.bridge.inbox.add(batchOf('t2', [sharedList('own1', 'L1')]));
       await d.sync.syncNow();
       await d.settle();
       expectLocalKept(d);
@@ -69,10 +77,10 @@ void main() {
       expect(t.done, isTrue);
       expect(t.subtasks.single.title, 'Gizli');
       expect(d.bridge.pushed.where((r) => r.zone.isShared), isEmpty);
-      expect(d.sync.conflicts.copies.where((c) => c.key == 'task:a1'), hasLength(1));
+      expect(d.sync.conflicts.copies, isEmpty);
     });
 
-    test('bu kullanıcının paylaştığı listesinden gelen kayıt da reddedilir', () async {
+    test('bu kullanıcının paylaştığı listesinden gelen kayıt da bekler', () async {
       final d = await synced();
       d.sync.isListShared = (id) => id == 'home';
       env.clock = env.clock.add(const Duration(minutes: 1));
@@ -81,7 +89,7 @@ void main() {
       await d.settle();
       expectLocalKept(d);
       expect(d.bridge.pushed, isEmpty);
-      expect(d.sync.conflicts.copies.where((c) => c.key == 'task:a1'), hasLength(1));
+      expect(d.sync.conflicts.copies, isEmpty);
     });
 
     test('iki paylaşılmayan özel liste arasındaki taşıma eskisi gibi hemen uygulanır', () async {
@@ -125,6 +133,59 @@ void main() {
       expect(d.app.tasks.singleWhere((t) => t.id == 'a1').listId, 'shared:own1:L1');
       expect(d.bridge.pushed, isEmpty);
     });
+
+    test('özel → paylaşılan, canlı kayıt önceki toplu işte: bekler, silme işareti gelince taşınır, silinmez', () async {
+      final d = await synced();
+      env.clock = env.clock.add(const Duration(minutes: 1));
+      d.bridge.inbox.add(batchOf('t1', [sharedTask('own1', 'L1', 'a1', at: env.clock, title: 'Taşındı')]));
+      await d.sync.syncNow();
+      await d.settle();
+      expectLocalKept(d);
+
+      d.bridge.inbox.add(batchOf('t2', [taskIn('work', 'a1', at: env.clock, deleted: true)]));
+      await d.sync.syncNow();
+      await d.settle();
+      final t = d.app.tasks.singleWhere((t) => t.id == 'a1');
+      expect(t.listId, 'shared:own1:L1');
+      expect(t.title, 'Taşındı');
+      expect(d.sync.index['task:a1']!.zone, const ZoneRef.shared('own1', 'list-L1'));
+      expect(d.sync.index['task:a1']!.deleted, isFalse);
+      expect(d.sync.conflicts.copies, isEmpty);
+      expect(d.bridge.pushed, isEmpty);
+    });
+
+    for (final split in [true, false]) {
+      final how = split ? 'ayrı toplu işlerde' : 'aynı toplu işte';
+      test('kirli yerel + meşru özel → paylaşılan taşıma ($how): birleştirilmez, yerel sürüm çakışma günlüğünde', () async {
+        final d = await synced();
+        env.clock = env.clock.add(const Duration(minutes: 1));
+        final local = d.app.tasks.singleWhere((t) => t.id == 'a1');
+        d.app.upsertTask(local.copyWith(done: true, subtasks: const [SubTask(id: 's1', title: 'Gizli')]));
+        env.clock = env.clock.add(const Duration(minutes: 1));
+        final moved = sharedTask('own1', 'L1', 'a1', at: env.clock, title: 'Taşındı');
+        final tomb = taskIn('work', 'a1', at: env.clock, deleted: true);
+        if (split) {
+          d.bridge.inbox.add(batchOf('t1', [moved]));
+          await d.sync.syncNow();
+          d.bridge.inbox.add(batchOf('t2', [tomb]));
+        } else {
+          d.bridge.inbox.add(batchOf('t1', [moved, tomb]));
+        }
+        await d.sync.syncNow();
+        await d.settle();
+        final t = d.app.tasks.singleWhere((t) => t.id == 'a1');
+        expect(t.listId, 'shared:own1:L1');
+        expect(t.title, 'Taşındı');
+        expect(t.done, isFalse);
+        expect(t.subtasks, isEmpty);
+        expect(d.bridge.pushed.where((r) => r.zone.isShared), isEmpty);
+        expect(d.sync.index['task:a1']!.dirty, isFalse);
+        final copy = d.sync.conflicts.copies.singleWhere((c) => c.key == 'task:a1');
+        final kept = TaskItem.fromJson(copy.payload.cast<String, Object?>());
+        expect(kept.done, isTrue);
+        expect(kept.subtasks.single.title, 'Gizli');
+      });
+    }
 
     /// st1 in the shared list L1 here.
     Future<Device> inShared() async {
