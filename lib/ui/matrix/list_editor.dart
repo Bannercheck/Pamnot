@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../features/features.dart';
+import '../../features/sharing/share_sheet.dart';
+import '../../features/sync/zone_ref.dart';
 import '../../l10n/strings.dart';
 import '../../models/task_list.dart';
 import '../../state/app_controller.dart';
@@ -10,6 +13,10 @@ import 'list_icons.dart';
 /// The sheet that makes a new list (no [list]) or edits [list]: name (40
 /// characters at most), colour, icon, Save, and for an existing list Delete,
 /// which asks first and can be undone. The last list cannot be deleted.
+///
+/// An existing list of this user also has Share; a shared list shows its
+/// People, and the owner can stop sharing. A list shared with this user has
+/// Leave list instead of Delete.
 Future<void> showListEditor(BuildContext context, AppController app, {TaskList? list}) => showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -37,6 +44,9 @@ class _ListEditorState extends State<_ListEditor> {
 
   AppController get _app => widget.app;
   bool get _isNew => widget.list == null;
+
+  /// A list another user shared with this one.
+  bool get _isReceived => !_isNew && ZoneRef.isSharedListId(widget.list!.id);
 
   @override
   void dispose() {
@@ -86,12 +96,37 @@ class _ListEditorState extends State<_ListEditor> {
     showUndoSnack(m, s.listDeleted, () => _app.restoreList(r.list, r.movedTaskIds), s.undo);
   }
 
+  Future<void> _stopSharing() async {
+    final s = S.of(context);
+    final shares = Features.of(context).shares;
+    if (!await confirmShareAction(context, title: s.shareStop, body: s.shareStopConfirm)) return;
+    if (!await shares.stopSharing(widget.list!.id) && mounted) await showShareMessage(context, s.shareFailed);
+  }
+
+  Future<void> _leave() async {
+    final s = S.of(context);
+    final shares = Features.of(context).shares;
+    if (!await confirmShareAction(context, title: s.shareLeave, body: s.shareLeaveConfirm)) return;
+    if (!await shares.leave(widget.list!.id)) {
+      if (mounted) await showShareMessage(context, s.shareFailed);
+      return;
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final shares = Features.of(context).shares;
+    return ListenableBuilder(listenable: shares, builder: (context, _) => _build(context));
+  }
+
+  Widget _build(BuildContext context) {
     final s = S.of(context);
     final t = Theme.of(context);
     final c = t.colorScheme;
     final canDelete = _app.lists.length > 1;
+    final info = _isNew ? null : Features.of(context).shares.infoFor(widget.list!.id);
+    final danger = TextButton.styleFrom(foregroundColor: c.error, minimumSize: const Size(44, 44));
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SingleChildScrollView(
@@ -131,14 +166,52 @@ class _ListEditorState extends State<_ListEditor> {
                   ),
               ],
             ),
+            if (!_isNew && !_isReceived) ...[
+              const SizedBox(height: 12),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  key: const Key('list-share'),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(44, 44)),
+                  onPressed: () => showShareSheet(context, widget.list!.id),
+                  icon: const Icon(Icons.person_add_alt_outlined),
+                  label: Text(s.share),
+                ),
+              ),
+            ],
+            if (info != null) ...[
+              const SizedBox(height: 16),
+              SharePeople(info: info),
+              if (info.isOwner)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    key: const Key('share-stop'),
+                    style: danger,
+                    onPressed: _stopSharing,
+                    icon: const Icon(Icons.link_off_rounded),
+                    label: Text(s.shareStop),
+                  ),
+                ),
+            ],
             const SizedBox(height: 20),
             Row(
               children: [
-                if (!_isNew)
+                if (_isReceived)
+                  Flexible(
+                    child: TextButton.icon(
+                      key: const Key('list-leave'),
+                      style: danger,
+                      onPressed: _leave,
+                      icon: const Icon(Icons.logout_rounded),
+                      label: Text(s.shareLeave),
+                    ),
+                  )
+                else if (!_isNew)
                   Flexible(
                     child: TextButton.icon(
                       key: const Key('list-delete'),
-                      style: TextButton.styleFrom(foregroundColor: c.error, minimumSize: const Size(44, 44)),
+                      style: danger,
                       onPressed: canDelete ? _delete : null,
                       icon: const Icon(Icons.delete_outline_rounded),
                       label: Text(s.deleteList),
@@ -152,7 +225,7 @@ class _ListEditorState extends State<_ListEditor> {
                 ),
               ],
             ),
-            if (!_isNew && !canDelete)
+            if (!_isNew && !_isReceived && !canDelete)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(s.lastListNote, style: t.textTheme.bodySmall?.copyWith(color: c.onSurfaceVariant)),

@@ -8,6 +8,7 @@ import '../../state/app_scope.dart';
 import '../../ui/common/format.dart';
 import '../../ui/common/soft.dart';
 import '../features.dart';
+import '../sharing/groups_page.dart';
 import 'conflicts_page.dart';
 import 'sync_controller.dart';
 
@@ -30,7 +31,7 @@ import 'sync_controller.dart';
 }
 
 /// Settings > iCloud: the sync status, the switch, "Sync now", the conflict
-/// copies and deleting the app's data in iCloud.
+/// copies, the share groups and deleting the app's data in iCloud.
 class SyncSettingsPage extends StatelessWidget {
   const SyncSettingsPage({super.key});
 
@@ -80,6 +81,13 @@ class SyncSettingsPage extends StatelessWidget {
                   ],
                 ),
                 onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ConflictsPage())),
+              ),
+              ListTile(
+                key: const Key('sync-groups'),
+                leading: const Icon(Icons.groups_outlined),
+                title: Text(s.groups),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const GroupsPage())),
               ),
               _DeleteCloudTile(sync: sync),
             ],
