@@ -83,6 +83,13 @@ class SyncOutbox {
 
   /// Record types not scanned: their local document could not be read.
   Set<RecordType> excluded = const {};
+
+  /// Lists are not scanned (so none is taken for a deletion) and not sent
+  /// while the lists come back from iCloud after an unreadable lists
+  /// document (fourth final fix wave F1).
+  bool holdLists = false;
+
+  Set<RecordType> get _skipped => holdLists ? {...excluded, RecordType.list} : excluded;
   Map<Slice, int> _seen = const {};
   bool _meetingsChanged = true;
 
@@ -103,7 +110,8 @@ class SyncOutbox {
               if (revs[slice] != _seen[slice]) type,
             if (_meetingsChanged) RecordType.meeting,
           };
-    if (excluded.isNotEmpty) only = (only ?? RecordType.values.toSet()).difference(excluded);
+    final skipped = _skipped;
+    if (skipped.isNotEmpty) only = (only ?? RecordType.values.toSet()).difference(skipped);
     _seen = revs;
     _meetingsChanged = false;
     if (only != null && only.isEmpty) return;
@@ -157,9 +165,10 @@ class SyncOutbox {
   Future<Set<String>> send({Iterable<String> extra = const []}) async {
     final keys = {..._queued, ...extra};
     // Records of a type left out of the scans wait (in the retry set).
+    final skipped = _skipped;
     final held = {
       for (final k in keys)
-        if (excluded.contains(splitRecordKey(k)?.type)) k,
+        if (skipped.contains(splitRecordKey(k)?.type)) k,
     };
     keys.removeAll(held);
     final moves = Map.of(_moves);

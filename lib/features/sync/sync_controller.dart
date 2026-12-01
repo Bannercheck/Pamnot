@@ -5,11 +5,13 @@ import '../../models/task.dart';
 import '../../state/app_controller.dart';
 import '../meetings/meetings_controller.dart';
 import 'conflict_log.dart';
+import 'record_codec.dart';
 import 'record_index.dart';
 import 'sync_archive.dart';
 import 'sync_bridge.dart';
 import 'sync_inbound.dart';
 import 'sync_outbound.dart';
+import 'sync_record.dart';
 import 'sync_saved_state.dart';
 import 'sync_status.dart';
 import 'zone_ref.dart';
@@ -18,6 +20,7 @@ export 'sync_status.dart';
 
 part 'sync_controller_account.dart';
 part 'sync_controller_fetch.dart';
+part 'sync_controller_recovery.dart';
 
 /// Keeps the app's records and iCloud in step through [bridge]: sends local
 /// changes, applies incoming ones, and handles account changes.
@@ -75,6 +78,8 @@ class SyncController extends ChangeNotifier {
   bool _purged = false;
   bool _quota = false;
   bool _disposed = false;
+  bool _recoveryRead = false;
+  bool _recovering = false;
   late final SyncSavedState _saved = SyncSavedState(app.store);
   Timer? _timer;
   Future<void> _tail = Future.value();
@@ -92,6 +97,10 @@ class SyncController extends ChangeNotifier {
   bool get cloudDataRemoved => _saved.cloudRemoved;
 
   Future<void> start() => _guarded(_start);
+
+  /// Puts back placeholders for the lists to recover (see [_SyncRecovery]),
+  /// whether or not sync can start.
+  Future<void> recoverLists() => _guarded(_recoverLists);
 
   Future<void> onResume() => _guarded(() async {
     if (_running) return _round();
@@ -186,9 +195,11 @@ class SyncController extends ChangeNotifier {
   // ------------------------------------------------------------------ rounds
 
   Future<void> _start() async {
+    if (_disposed || !app.loaded) return;
+    await _recoverLists();
     // Before the meetings are read (or when they could not be) their list
     // is empty, and comparing it with the index would delete them in iCloud.
-    if (_disposed || !app.loaded || !meetings.loaded) return;
+    if (!meetings.loaded) return;
     if (!bridge.isSupported) return _set(SyncState.unsupported);
     await _loadOnce();
     if (_prompt) return;
@@ -199,14 +210,6 @@ class SyncController extends ChangeNotifier {
     // Slices whose local document could not be read are not taken for
     // deletions (Final fix F5).
     _outbox.skipUnreadable(app.unreadableSlices);
-    if (app.unreadableSlices.contains(Slice.lists)) {
-      // The lists the index knows come back as placeholders too (third
-      // final fix wave F1); their real records replace them.
-      app.recoverLists([
-        for (final key in index.keys)
-          if (splitRecordKey(key) case (type: RecordType.list, :final id) when !index[key]!.deleted) id,
-      ]);
-    }
     await inkReady(app);
     if (!_purged) _purged = await _outbox.purge(clock());
     _outbox.collect(all: true);
@@ -219,6 +222,7 @@ class SyncController extends ChangeNotifier {
       await _saved.save();
     }
     await _receive();
+    await _refetchLists();
     await _refresh();
   }
 
@@ -230,6 +234,7 @@ class SyncController extends ChangeNotifier {
     await _send(retry: true);
     await bridge.syncNow();
     await _receive();
+    await _refetchLists();
     await _refresh();
   }
 
@@ -298,21 +303,6 @@ class SyncController extends ChangeNotifier {
     if (retry) _saved.retry.clear();
     _saved.retry.addAll(failed);
     await _saved.save();
-  }
-
-  Future<void> _refresh() async {
-    // Stopped during the round (sync turned off, account change): the
-    // state it was stopped with stays.
-    if (!_running) return;
-    final s = await bridge.status();
-    if (!await _accept(s)) return;
-    _lastSync = s.lastSync;
-    _pending = s.pending;
-    _set(_quota || s.error == 'quota'
-        ? SyncState.storageFull
-        : s.error != null
-            ? SyncState.error
-            : SyncState.idle);
   }
 
   // ----------------------------------------------------------------- plumbing

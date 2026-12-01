@@ -153,6 +153,11 @@ class AppController extends ChangeNotifier {
   Set<Slice> get unreadableSlices => Set.unmodifiable(_unreadable);
   final Set<Slice> _unreadable = {};
 
+  /// The document that says the lists were rebuilt from an unreadable
+  /// lists document and the lists the sync index knows have not come back
+  /// from iCloud yet. Written at [load], dropped by sync.
+  static const listsRecoveryKey = 'lists_recovery';
+
   /// The unreadable lists document is not backed up (yet): it is not
   /// written over until it is, and never this session when that failed.
   bool _keepListsDocument = false;
@@ -293,7 +298,14 @@ class AppController extends ChangeNotifier {
       // Kept before anything is written over it.
       try {
         await store.write('unreadable_${keys[i]}_${now().millisecondsSinceEpoch}', raw[i]!);
-        if (i == 6) _keepListsDocument = false;
+        if (i == 6) {
+          // The lists iCloud knows are to come back (fourth final fix wave
+          // F1): sync drops the mark once they did. Without the mark the
+          // document is not written over either, so the next launch tries
+          // again.
+          await store.write(listsRecoveryKey, jsonEncode({'v': 1, 'at': now().millisecondsSinceEpoch}));
+          _keepListsDocument = false;
+        }
       } catch (e) {
         // Without its backup the lists document is never written over.
         debugPrint('Unreadable document ${keys[i]} not kept: ${e.runtimeType}');

@@ -1,7 +1,7 @@
 part of 'sync_controller.dart';
 
 /// The account side of [SyncController]: whether sync can go on with the
-/// account the engine reports, and stopping when this account's data in
+/// account the engine reports, the status it reports, and stopping when this account's data in
 /// iCloud was deleted from another device.
 extension _SyncAccount on SyncController {
   /// Whether sync can go on with the account in [s]. A new user record
@@ -27,6 +27,22 @@ extension _SyncAccount on SyncController {
     _saved.me = s.me;
     await _saved.save();
     return true;
+  }
+
+  /// Reads the engine's status after a round and shows it.
+  Future<void> _refresh() async {
+    // Stopped during the round (sync turned off, account change): the
+    // state it was stopped with stays.
+    if (!_running) return;
+    final s = await bridge.status();
+    if (!await _accept(s)) return;
+    _lastSync = s.lastSync;
+    _pending = s.pending;
+    _set(_quota || s.error == 'quota'
+        ? SyncState.storageFull
+        : s.error != null
+            ? SyncState.error
+            : SyncState.idle);
   }
 
   void _askAboutAccount() {

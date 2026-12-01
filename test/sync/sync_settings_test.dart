@@ -84,6 +84,11 @@ class _SpySync extends SyncController {
 
   @override
   Future<void> start() async => starts++;
+
+  int recoveries = 0;
+
+  @override
+  Future<void> recoverLists() async => recoveries++;
 }
 
 class _SpyFeatures extends Features {
@@ -588,6 +593,7 @@ void main() {
     await tester.idle();
     await started;
     expect(f.sync.starts, 1);
+    expect(f.sync.recoveries, 1);
 
     // Meetings that could not be read: no start, so nothing is deleted.
     final blocked = startSyncAfterFirstFrame(f.sync, Future.value(false));
@@ -595,6 +601,9 @@ void main() {
     await tester.pump();
     await blocked;
     expect(f.sync.starts, 1);
+    // The lists to recover come back as placeholders all the same (fourth
+    // final fix wave F1).
+    expect(f.sync.recoveries, 2);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 5));
