@@ -357,6 +357,14 @@ class _NotificationTilesState extends State<_NotificationTiles> {
           value: st.overdueNotice,
           onChanged: _setOverdue,
         ),
+        // Assignment notices on shared lists: like the daily motivation,
+        // switching it asks for nothing; without permission nothing shows.
+        SwitchListTile(
+          title: Text(s.assignNotificationsSetting),
+          subtitle: Text(s.assignNotificationsHint),
+          value: st.assignNotifications,
+          onChanged: (v) => app.updateSettings(app.settings.copyWith(assignNotifications: v)),
+        ),
         // Daily motivation: turning it on asks for nothing; without
         // notification permission the system simply shows nothing.
         // Without an icon, like the page's other switches.
