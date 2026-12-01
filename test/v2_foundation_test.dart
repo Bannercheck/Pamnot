@@ -58,9 +58,10 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  test('pubspec derleme numarası 8, takvim paketi, cümle ve kılavuz varlıkları kayıtlı', () {
+  test('pubspec derleme numarası en az 8, takvim paketi, cümle ve kılavuz varlıkları kayıtlı', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
-    expect(pubspec, contains('version: 1.0.0+8'));
+    final build = RegExp(r'^version: 1\.0\.0\+(\d+)$', multiLine: true).firstMatch(pubspec)?.group(1);
+    expect(int.parse(build ?? '0'), greaterThanOrEqualTo(8));
     expect(pubspec, isNot(contains('assets/guide/')));
     expect(File('assets/guide/README.md').existsSync(), isFalse);
     expect(pubspec, contains('  device_calendar_plus: ^0.12.0'));

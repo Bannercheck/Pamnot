@@ -29,8 +29,12 @@ Pamnot bugünkü haliyle App Store'a **gönderilemez**; ama engellerin hiçbiri 
   koyu modda beyaz parlıyor, ilk açılışta sahte görev/alışkanlık geçmişi geliyor.
 - Onaylı ses tasarımı kurallarla büyük ölçüde uyumlu. **Dört küçük değişiklik** gerekiyor (§4.2): İngilizce eylem
   adı, Eylem Düğmesi kurulum yardımı, VoiceOver açıkken geri sayım, "Son tanınanlar" günlüğünün açık rızası.
-- İyi olanlar: arka plan modu yalnız kılavuz videosunun PiP'i için `audio` (ses kapalı, §4.4), izinler bağlam içinde isteniyor, iPad dört yönü ve çoklu görevi destekliyor,
-  UIScene yaşam döngüsü kullanılıyor, veriler cihazda, hesap/giriş yok, reklam ve izleme yok.
+- İyi olanlar: arka plan kipleri yalnız kullanıcının başlattığı toplantı dinlemesi (`audio`) ve iCloud
+  eşitlemesi (`fetch`, `remote-notification`) için (§4.4), izinler bağlam içinde isteniyor, iPad dört yönü ve
+  çoklu görevi destekliyor, UIScene yaşam döngüsü kullanılıyor, veriler cihazda ve kullanıcının kendi
+  iCloud'unda, hesap/giriş yok, reklam ve izleme yok.
+- v3 (2026-12-01) ekleri: toplantı notu (§4.5), iCloud eşitleme (§4.6), paylaşım ve atama (§4.7), zamanı geçen
+  görev için son uyarı (§4.8); gizlilik etiketi ve inceleme notu §5.1 ve §5.5'te güncellendi.
 
 ---
 
@@ -232,7 +236,9 @@ https://developer.apple.com/documentation/usernotifications/asking-permission-to
 - **Kural:** "Apps uploaded to App Store Connect must be built with Xcode 26 or later using an SDK for iOS 26"
   (28 Nisan 2026'dan beri). **[Apple]** https://developer.apple.com/news/upcoming-requirements/
 - **Durum:** CI `macos-latest` kullanıyor (`.github/workflows/build.yml`); kullanıcının Mac'indeki Xcode sürümü
-  bilinmiyor. Dağıtım hedefi 16.0 (`project.pbxproj:365,492,544`, `ios/Podfile:2`) kurala uygun.
+  bilinmiyor. v3'ten beri en düşük iOS **17.0** (Runner ve widget; `CKSyncEngine` iOS 17 ister):
+  `project.pbxproj` içindeki bütün `IPHONEOS_DEPLOYMENT_TARGET = 17.0` satırları ve `ios/Podfile`. Kurala
+  uygun. Toplantı notu ve Foundation Models yalnız iOS 26+'da açılır (`#available(iOS 26.0, *)`). **[Depo]**
 - **Düzeltme:** Arşiv Xcode 26+ ile alınır. `flutter build ipa --release` ile üretilen arşiv Organizer ya da
   Transporter ile yüklenir. iOS 26 SDK'sında `openAppWhenRun` kullanımdan kalkıyor (tasarım §6.1 bunu
   `@available(*, deprecated)` ile susturuyor); 2.5.1 "phase out deprecated features" gereği iOS 26+ için
@@ -422,10 +428,14 @@ indication when recording" **[Apple]**):
 2. Mikrofon kapandığında durum yazısı aynı anda değişir ("Duraklatıldı", "Kaydedildi"). "Dinliyorum" yazısı
    mikrofon kapalıyken ekranda kalmamalı; bunun için durum, eklentinin `Started`/`Stopped` olaylarına bağlanır,
    zamanlayıcıya değil.
-3. Ekran görünmezken dinleme yoktur: tasarım §6.3'teki `hidden`/`paused` durdurması zorunludur; arka plan ses
-   kipi mikrofon için **kullanılmaz** (2.5.4). Dönüşte mikrofon kendiliğinden açılmaz (tasarımda var).
-   v2'de `UIBackgroundModes` = `["audio"]` yalnız kılavuz videosunun PiP'i için eklendi (§4.4); dinleme
-   kuralı aynen geçerlidir.
+3. **Sesle görev ekleme:** ekran görünmezken dinleme yoktur: tasarım §6.3'teki `hidden`/`paused` durdurması
+   zorunludur; arka plan ses kipi sesli görev için **kullanılmaz** (2.5.4). Dönüşte mikrofon kendiliğinden
+   açılmaz (tasarımda var). **Toplantı notu (v3, §4.5)** tek istisnadır: kullanıcı "Dinlemeyi başlat"a
+   dokunduktan (ya da "Toplantıyı Dinle" eylemini çalıştırdıktan) sonra ekran kilitlense de dinleme sürer;
+   bunun için `audio` kipi kullanılır (§4.4). Bu sürede iOS'un mikrofon göstergesi açıktır, dinleme ekranında
+   ikon ve yazı ("Dinliyor") vardır, dinleme **Bitir**'le, telefon çağrısı gibi bir kesintide ya da 4 saat
+   dolunca biter ve kesintiden sonra kendiliğinden başlamaz. Uygulama mikrofonu kendi başına hiçbir zaman
+   açmaz.
 4. Dinleme başlarken ve biterken kısa sistem sesi isteğe bağlıdır; eklenirse sessiz modda çalmaz.
 
 **App Shortcut / Siri / Eylem Düğmesi** (Guideline 2.5.11; HIG App Shortcuts, Action button **[Apple]**):
@@ -505,31 +515,124 @@ politikasında ve Ayarlar > Sesle ekleme notunda yazılır (tasarım §6.7'de va
   https://developer.apple.com/support/third-party-SDK-requirements/).
 - CI: `plutil -lint ios/Runner/PrivacyInfo.xcprivacy` ve derlenen `Runner.app` içinde dosyanın varlığı kontrolü.
 
-### 4.4 Kılavuz videosu PiP'i ve arka plan ses kipi (v2, tasarım §10)
+### 4.4 Arka plan kipleri (v3, tasarım §4.1, §5.7 ve §6)
 
-- **Ne:** Kestirme kılavuzunda "Ayarlar'ı aç"a dokununca kısa, **sessiz** bir kılavuz videosu Resim içinde Resim
-  (PiP) olarak oynar ve kullanıcı Ayarlar'da adımları izlerken sağ altta sürer (`ios/Runner/PamnotPipPlugin.swift`).
-- **Neden `UIBackgroundModes` = `["audio"]`:** Apple, özel bir oynatıcıda PiP için "Audio, AirPlay, and Picture
-  in Picture" arka plan kipini ister ("Adopting Picture in Picture in a custom player" **[Apple]**
-  https://developer.apple.com/documentation/avkit/adopting-picture-in-picture-in-a-custom-player). Kip yalnız
-  bunun içindir: video sessiz oynar (`isMuted = true`), ses oturumu `.playback` + `.mixWithOthers` olduğu için
-  çalan müziği kesmez, PiP kapanınca oturum `.notifyOthersOnDeactivation` ile bırakılır. Mikrofon arka planda
-  hiçbir zaman dinlemez (§4.1 madde 3). `tool/ios/check_ios_config.py` değerin tam olarak `["audio"]`
-  olduğunu denetler.
-- **PiP yalnız kullanıcı dokunuşuyla başlar:** `start` yalnız "Ayarlar'ı aç" dokunuşunun içinde Dart'tan
-  çağrılır; uygulama PiP'i kendi başına başlatmaz. Oynatıcı yalnız bu dokunuştan sonra oynar; PiP kapanınca
-  oynatıcı ve katmanı kaldırılır.
-- **2.5.4 gerekçesiyle red gelirse geri çekilme:** `ios/Runner/Info.plist`'ten `UIBackgroundModes` anahtarı
-  silinir, `PamnotPipPlugin` `isSupported` için `false` döndürür (denetim betiğinde beklenen değer de
-  kaldırılır). "Ayarlar'ı aç" düğmesi o zaman yalnız Ayarlar'ı açar; kılavuzun geri kalanı (adım kartları,
-  animasyon, "Tamam" işaretleri) aynen çalışır.
+`ios/Runner/Info.plist` `UIBackgroundModes` = `audio`, `fetch`, `remote-notification`;
+`tool/ios/check_ios_config.py` tam olarak bu üçünü (sırası serbest) denetler. **[Depo]**
+
+- **`audio` — yalnız kullanıcının başlattığı toplantı dinlemesi:** Toplantı notunda kullanıcı "Dinlemeyi başlat"a
+  dokununca (ya da "Toplantıyı Dinle" eylemini çalıştırınca) ekran kilitlense de dinleme sürer; Apple bunun
+  için "Audio, AirPlay, and Picture in Picture" kipini ister (2.5.4: arka plan kipi yalnız amacına uygun
+  kullanılır **[Apple]**). Uygulama arka planda ses çalmaz; mikrofon yalnız açık bir toplantı dinlemesinde
+  kullanılır (§4.1 madde 3). Sesle görev ekleme bu kipi kullanmaz.
+- **Kılavuz videosu ve PiP kullanılmıyor:** v3'te `assets/guide/*.mp4` paketten çıktı; "Ayarlar'ı aç" yalnız
+  Ayarlar'ı açar. `PamnotPipPlugin` kodda durur ama çağrılmaz (sahibin ekran kayıtları gelince yeniden
+  bağlanacak; o zaman bu bölüm güncellenir).
+- **`fetch` ve `remote-notification` — yalnız CloudKit eşitlemesi:** `BGAppRefreshTask`
+  (`app.pamnot.sync.refresh`, `BGTaskSchedulerPermittedIdentifiers` içinde tek kimlik) ve CloudKit'in sessiz
+  itme bildirimleri (`content-available`) eşitlemeyi tetikler. Görünür anlık bildirim yoktur; kullanıcıdan
+  bildirim izni bunun için istenmez. Geliştiricinin itme sunucusu yoktur; itmeyi Apple'ın CloudKit'i gönderir.
+- **2.5.4 gerekçesiyle red gelirse geri çekilme:** `audio` `UIBackgroundModes`'ten silinir (denetim betiğinde
+  beklenen değer de); toplantı dinlemesi o zaman yalnız ekran açıkken sürer ve uygulama arka plana geçince
+  duraklar ("Dinleme kesildi. Devam etmek için dokun."). Eşitleme kipleri ayrı gerekçelidir ve kalır.
 - **App Review notu (EN, §5.5'teki taslağa eklenir):**
 
-> The "audio" background mode is used only for Picture in Picture of a short, muted guide video. In Pamnot,
-> open Settings (top right) > Shortcuts & Siri, expand the "Action button" step and tap "Open Settings": the
-> video keeps playing in Picture in Picture while the user follows the steps in the iOS Settings app. Picture in Picture starts only from that tap,
-> the video has no sound, it mixes with other audio, and the app plays no audio in the background otherwise.
-> The microphone is never used in the background.
+> The "audio" background mode is used only for meeting notes that the user starts: in Pamnot, open the Notes
+> tab, switch to "Meetings" and tap "Start listening" (or run the "Listen to Meeting" action). Listening goes on
+> while the screen is locked, with the system microphone indicator on, until the user taps "Finish". The app
+> never starts the microphone by itself and plays no audio in the background. "fetch" and "remote-notification"
+> are used only for iCloud (CloudKit) sync: a background app refresh task and CloudKit's silent pushes.
+
+### 4.5 Toplantı notu (v3, tasarım §4)
+
+- **Ne:** Notlar > **Toplantılar**'da "Dinlemeyi başlat"; konuşma canlı yazıya dökülür, **Bitir**'le kaydedilir.
+  "Toplantıyı Dinle" App Intent'i (Kestirmeler, Eylem düğmesi, Siri) uygulamayı açıp dinlemeyi başlatır.
+  Yalnız iOS 26+ (`SpeechAnalyzer` + `SpeechTranscriber`, yoksa `DictationTranscriber`); iOS 17–25'te özellik
+  görünür ve "Toplantı notu için iOS 26 gerekir." der. **[Depo]**
+- **Cihaz üzerinde, ağ yok:** yazıya dökme cihazda çalışır; dil modeli yoksa sistem `AssetInventory` ile
+  indirir (Apple'ın indirmesi, uygulamanın ağ isteği değil). Önerilen görevler Apple Intelligence
+  (`SystemLanguageModel.default`) varsa cihazda üretilir; yoksa bölüm gizlenir. Pamnot toplantı için hiçbir ağ
+  isteği yapmaz.
+- **Ses saklanmaz:** ses hiçbir dosyaya yazılmaz; yalnız metin (paragraflar ve zaman damgaları) cihazda
+  `meetings` anahtarında saklanır ve iCloud eşitlemesi açıksa kullanıcının kendi iCloud'una gider (§4.6).
+  Toplantı notları paylaşılmaz.
+- **Mikrofon izni** yalnız "Dinlemeyi başlat"a ilk dokunuşta istenir; metin §4.1'deki
+  `NSMicrophoneUsageDescription`. Kayıt göstergesi: §4.1 madde 3 (iOS mikrofon göstergesi + ekranda ikon ve
+  yazı). 2.5.14 açık rıza ve görünür gösterge ister **[Apple]**: dinlemeyi yalnız kullanıcı başlatır ve gösterge
+  dinleme boyunca açıktır.
+- **Onay hatırlatması yok ve nedeni:** uygulama dinlemeden önce "katılımcılardan izin aldınız mı" sorusu
+  göstermez. Sahibin kararı: toplantılar zaten Teams gibi araçlarda katılımcıların rızasıyla kaydediliyor ve
+  kullanıcı bunu bilerek başlatıyor. Kayıt göstergesi kuralı (2.5.14) bundan etkilenmez. Diğer kişilerin
+  rızası ve yerel yasalar kullanıcının sorumluluğundadır. **[Yorum]**
+- **App Review notu (EN, §5.5'teki taslağa eklenir):**
+
+> Meeting notes (iOS 26 and later): Notes tab > "Meetings" > "Start listening". Speech is transcribed on the
+> device with Apple's SpeechAnalyzer; no audio is saved and Pamnot makes no network request for this feature.
+> Only the text is kept on the device (and in the user's own iCloud when iCloud sync is on). Suggested tasks
+> come from Apple's on-device Foundation Models when Apple Intelligence is available. The microphone
+> permission is requested on the first "Start listening" tap.
+
+### 4.6 iCloud eşitleme (v3, tasarım §5.1–§5.4, §5.7–§5.8)
+
+- **Ne:** listeler, görevler, notlar (mürekkep dahil), anımsatıcılar, alışkanlıklar ve toplantı notları
+  kullanıcının cihazları arasında `CKSyncEngine` ile eşitlenir. Ayarlar, sesli kayıt günlüğü, widget önbelleği,
+  alarm kimlikleri ve gruplar eşitlenmez.
+- **Nerede:** kapsayıcı `iCloud.app.pamnot`. Kullanıcının **özel veritabanı** (her liste `list-<id>` bölgesinde,
+  geri kalanı `personal` bölgesinde) ve paylaşılan listeler için **paylaşılan veritabanı** (§4.7).
+  **Herkese açık veritabanı kullanılmaz.** Geliştiricinin sunucusu yoktur; veri Apple dışına çıkmaz ve
+  geliştirici kullanıcının özel ya da paylaşılan veritabanını okuyamaz. **[Apple]**
+  https://developer.apple.com/icloud/cloudkit/
+- **Hesap ve giriş yok:** cihazdaki iCloud hesabı kullanılır; Pamnot hesap açtırmaz, e-posta ya da parola
+  sormaz. iCloud'a giriş yoksa uygulama yerel çalışır ve Ayarlar > iCloud "iCloud'a giriş yapılmadı" der.
+  5.1.1(v) hesap silme kuralı uygulanmaz: uygulamada hesap oluşturulmuyor. **[Yorum]**
+- **Veri silme yolu:** Ayarlar > iCloud > **iCloud'daki Pamnot verilerini sil** (onaylı, geri alınamaz;
+  özel veritabanındaki Pamnot bölgelerini siler, eşitlemeyi kapatır, cihazdaki veri kalır). Eşitlemeyi
+  kapatmak aynı ekrandadır. Kullanıcı ayrıca iOS Ayarlar > [ad] > iCloud > Depolamayı Yönet > Pamnot'tan da
+  silebilir.
+- **Güvenlik:** gelen her kayıt Dart'a geçmeden doğrulanır (tür, uzunluk sınırları: başlık ≤ 500, not
+  ≤ 100 000 karakter, alt görev ≤ 200); bozuk kayıt atlanır. Günlüklere kullanıcı metni yazılmaz (yalnız kimlik
+  ve sayı). Çakışmada kaybeden sürüm cihazda "çakışma kopyası" olarak (son 50) Ayarlar > iCloud'da görülür.
+- **Gizlilik bildirimi ve etiket:** içerik yalnız kullanıcının kendi iCloud'unda durur ve geliştirici erişemez;
+  Apple'ın tanımına göre bu "collect" sayılmayabilir. Yine de **tutucu beyan** seçildi:
+  `PrivacyInfo.xcprivacy` `NSPrivacyCollectedDataTypes` = Other User Content ve Contacts, ikisi de
+  `Linked` = true, `Tracking` = false, amaç yalnız App Functionality (`tool/ios/check_ios_config.py`
+  denetler). Sahibi App Store Connect'te aynı yanıtları verir (§5.1). **[Yorum]**
+- **Yetenekler (sahibin Xcode'da bir kez açtığı):** iCloud + CloudKit (`iCloud.app.pamnot`), Push
+  Notifications (`aps-environment`), Background Modes (§4.4). Adımlar: `TESTING.md` "Sahibin Xcode adımları".
+  Yayından önce CloudKit şeması üretime aktarılır (`TESTING.md` "CloudKit şemasını üretime aktarma").
+
+### 4.7 Paylaşım ve atama (v3, tasarım §5.5–§5.6)
+
+- **Paylaşım birimi listedir:** kullanıcı bir listeyi **Paylaş**'la açtığı sistem paylaşım ekranından
+  (`UICloudSharingController` + `CKShare`, iMessage, WhatsApp, Mail, …) davet eder. Davet bağlantısı **yalnız
+  davet edilenler** kipindedir (herkese açık bağlantı yok); izin okuma + yazma. Paylaşılmayan hiçbir liste, not,
+  anımsatıcı, alışkanlık ya da toplantı notu katılımcılara görünmez.
+- **Yetkiler:** katılan herkes görev ekler, düzenler, tamamlar ve atar; kişi çıkarmak, paylaşımı durdurmak ve
+  listeyi silmek yalnız sahipte. Katılımcı "Listeden ayrıl" diyebilir. Paylaşım yalnız kullanıcı dokunuşuyla
+  başlar; davet bağlantısı açılınca hiçbir şey kendiliğinden paylaşılmaz ya da silinmez.
+- **Rehber izni istenmez:** kişi seçimi sistem kişi seçicisiyle (`CNContactPickerViewController`) yapılır;
+  bu seçici uygulamaya rehber erişimi vermez ve yalnız seçilen kişinin e-postası ya da telefonu okunur. Bu
+  bilgi yalnız Apple'ın paylaşım hizmetine (`CKFetchShareParticipantsOperation`) davet için verilir ve
+  "Gruplar" (Ayarlar > iCloud > Gruplar) seçilirse yalnız cihazda saklanır. `NSContactsUsageDescription`
+  gerekmez ve eklenmez. Gizlilik bildirimindeki Contacts beyanı bunun için tutucu seçimdir (§4.6).
+- **Atama ve bildirimler:** görev yalnız daveti kabul etmiş katılımcıya atanır. Alarm ya da hatırlatma
+  yalnız atananın cihazında (atanmamışsa kuranın) çalar. "Size bir görev atandı: …" ve "Atadığınız görev
+  tamamlandı: …" bildirimleri eşitlemeden sonra **cihazda** üretilen yerel bildirimlerdir; geliştiricinin
+  itme sunucusu yoktur. Ayarlar > **Atama bildirimleri** ile kapatılır.
+- **Yaş derecelendirmesi:** paylaşım yalnız kullanıcının kendi seçtiği kişilerle ve herkese açık yayın
+  olmadan yapılır; "User-Generated Content" ve "Messaging and Chat" yanıtları **No** kalır (§5.4). **[Yorum]**
+
+### 4.8 Son uyarı (v3, tasarım §6a)
+
+- **Ne:** zamanı geçmiş ve tamamlanmamış görev için bir yerel bildirim: saatli görevde vadeden 1 saat sonra,
+  yalnız tarihli görevde ertesi gün 09:00. Aynı ana 5'ten fazla uyarı düşerse tek özet ("5 görevin zamanı
+  geçti"). Ayarlar > "Zamanı geçen görevler için son uyarı" ile kapatılır (varsayılan açık).
+- **Bildirim eylemleri:** **Kapat** görevi uygulamayı açmadan tamamlar (arka plan eylemi); **Ertele** Pamnot'u
+  açar (`foreground` seçenekli eylem) ve tarih-saat seçicisini gösterir. Bildirime dokunmak da erteleme
+  ekranını açar. Eylemler `flutter_local_notifications` kategorisiyle kurulur (`DarwinNotificationCategory`).
+- **Kurallara uygunluk:** bildirimler yerel ve görevle ilgilidir; reklam ya da tanıtım içermez (4.5.4
+  **[Apple]**). Bildirim izni yalnız kullanıcı bir hatırlatma kurarken ya da bu ayarı açarken istenir.
+  Paylaşımlı listede uyarı yalnız tek cihaza gider (§4.7'deki kural).
 
 ---
 
@@ -558,17 +661,33 @@ eşleme benimdir ve temkinli taraftadır. **[Yorum]**
 
 "Data Used to Track You": **yok** (reklam, veri simsarı, ATT yok; `NSPrivacyTracking = false`).
 
+**v3 eki (iCloud eşitleme ve paylaşım, §4.6–§4.7) — her iki seçenekte de "Yes" ve şu iki satır eklenir.** İçerik
+yalnız kullanıcının kendi iCloud'unda durur ve geliştirici erişemez; Apple'ın "collect" tanımına girmeyebilir.
+Yine de tutucu beyan seçildi ve `ios/Runner/PrivacyInfo.xcprivacy` aynı iki türü taşır. **[Yorum]**
+
+| Apple veri türü | Seç | Amaç | Kullanıcıya bağlı mı | İzleme mi |
+| --- | --- | --- | --- | --- |
+| User Content → Other User Content (listeler, görevler, notlar, mürekkep, anımsatıcılar, alışkanlıklar, toplantı metinleri; iCloud'da) | Evet | App Functionality | Evet | Hayır |
+| Contacts → Contacts (paylaşım daveti için seçilen kişinin e-postası ya da telefonu; Apple'ın paylaşım hizmetine verilir) | Evet | App Functionality | Evet | Hayır |
+| Audio Data | Hayır (toplantı sesi cihazda işlenir, saklanmaz) | — | — | — |
+
+Seçenek A'da yukarıdaki ML Kit satırları da aynen kalır; Seçenek B'de yalnız bu iki satır beyan edilir.
+
 ### 5.2 Gizlilik politikası (URL zorunlu) — içermesi gerekenler
 
 5.1.1(i) üç şeyi ister: ne toplanıyor ve nasıl kullanılıyor; üçüncü taraflar; saklama/silme ve rızayı geri alma.
 
-- Notlar, görevler, anımsatıcılar, alışkanlıklar, el yazısı ve ayarlar yalnız cihazda saklanır; geliştiricinin
+- Notlar, görevler, anımsatıcılar, alışkanlıklar, el yazısı ve ayarlar cihazda saklanır; geliştiricinin
   sunucusu yoktur. Cihaz yedeği (iCloud/Finder) kullanıcının Apple hesabına bağlıdır.
+- (v3) iCloud eşitleme: içerik kullanıcının kendi iCloud'una gider; paylaşılan listeyi yalnız davet edilenler
+  görür; Ayarlar > iCloud'dan kapatılır ve iCloud'daki veri silinir. Toplantı notunda ses saklanmaz. Kişi
+  seçiminde yalnız seçilen e-posta/telefon okunur ve Apple'ın paylaşım hizmetine verilir.
 - Sesle ekleme: ses yazıya çevrilmek üzere Apple'ın konuşma tanıma hizmetine gönderilebilir; Pamnot ses
   kaydı saklamaz. "Tanınan metinleri sakla" açıksa son 20 metin cihazda tutulur ve Ayarlar'dan silinir.
 - (Seçenek A) Google ML Kit: el yazısı cihazda işlenir; Google'a kullanım/performans ölçümleri gider; Google
   gizlilik politikasına bağlantı.
-- Bildirimler yereldir; anlık bildirim sunucusu yoktur.
+- Bildirimler yereldir; geliştiricinin anlık bildirim sunucusu yoktur (CloudKit'in sessiz itmeleri yalnız
+  eşitlemeyi tetikler).
 - Silme: uygulamayı silmek tüm veriyi siler. İzinler iOS Ayarlar'dan geri alınır.
 - İletişim e-postası. Sayfa TR ve EN.
 
@@ -620,7 +739,9 @@ https://developer.apple.com/help/app-store-connect/manage-app-accessibility/over
 
 ### 5.5 İnceleme notları (Notes for Review) — taslak
 
-> Pamnot is an offline notes, tasks and reminders app. No account or login. All user data stays on the device.
+> Pamnot is a notes, tasks and reminders app. No account or login. User data stays on the device and, when
+> iCloud sync is on, in the user's own iCloud (CloudKit private and shared databases; no public database, no
+> server of ours).
 > New in this version: "Add Voice Task". Open the Today tab and tap the microphone button next to the quick-add
 > field, or run the "Add Voice Task" action from the Shortcuts app / Spotlight. The app asks for Speech
 > Recognition and Microphone permission the first time. Say e.g. "call mom tomorrow at 7 pm". A preview shows the
@@ -629,7 +750,19 @@ https://developer.apple.com/help/app-store-connect/manage-app-accessibility/over
 > framework. Notifications are local only (flutter_local_notifications); permission is requested when the user
 > first saves a reminder.
 
-(v2'de eklenir: §4.4'teki PiP ve arka plan ses kipi notu.)
+(v3'te eklenir: §4.4'teki arka plan kipleri notu, §4.5'teki toplantı notu ve aşağıdaki iCloud, paylaşım ve
+son uyarı notu.)
+
+> iCloud sync and sharing (iOS 17 and later): sync turns on by itself when the device is signed in to iCloud;
+> Settings > iCloud shows the status and lets the user turn sync off or delete Pamnot's data in iCloud. To share,
+> open a list's menu and tap "Share": the system sharing sheet (UICloudSharingController) invites people by
+> iMessage, WhatsApp or Mail; only invited people can open the link. Contacts are chosen with the system contact
+> picker; Pamnot does not ask for Contacts access. Participants can add, edit, complete and assign tasks; only
+> the owner can remove people or stop sharing. "Assigned to you" and "completed" notices are local
+> notifications created on the device after sync. Testing sharing needs two Apple IDs on two devices.
+> Overdue final notice: one local notification an hour after a timed task is overdue (09:00 the next day for a
+> date-only task), with "Done" (completes the task in the background) and "Snooze" (opens the app to pick a new
+> date). It can be turned off in Settings.
 
 (Seçenek A'da eklenir: "Handwriting recognition uses Google ML Kit on device; it downloads a ~20 MB model on
 first use.")
@@ -637,11 +770,12 @@ first use.")
 ### 5.6 Yayın akışı (kullanıcının Mac'inde)
 
 1. Developer Program üyeliği; App Store Connect'te uygulama kaydı (bundle ID `app.pamnot.pamnot`).
-2. `pubspec.yaml` `version:` her yüklemede artan derleme numarası (`1.0.0+2`, …).
-3. Xcode 26+: `flutter build ipa --release` → Transporter ya da Organizer ile yükle.
-4. Önce TestFlight (dahili test) — gerçek cihazda §3 ve §4 kontrol listeleri, Privacy Report.
-5. Yukarıdaki alanlar doldurulur → Submit for Review.
-6. CLAUDE.md kuralı: yayından önce `security-audit` tam denetimi çalıştırılır.
+2. `pubspec.yaml` `version:` her yüklemede artan derleme numarası (`1.0.0+2`, …; v3 = `1.0.0+9`).
+3. Yayından önce CloudKit şeması üretime aktarılır (`TESTING.md` "CloudKit şemasını üretime aktarma").
+4. Xcode 26+: `flutter build ipa --release` → Transporter ya da Organizer ile yükle.
+5. Önce TestFlight (dahili test) — gerçek cihazda §3 ve §4 kontrol listeleri, Privacy Report.
+6. Yukarıdaki alanlar doldurulur → Submit for Review.
+7. CLAUDE.md kuralı: yayından önce `security-audit` tam denetimi çalıştırılır.
 
 ### 5.7 iPad
 

@@ -8,6 +8,11 @@ iOS 17.0), embedded in Runner. It holds two widgets:
 - **Pamnot · List**: home screen `systemSmall` / `systemMedium` / `systemLarge`. Edit Widget picks
   a list and a box (or all four boxes); tapping a row's circle marks that task done.
 
+Since Pamnot v3 the Runner app's minimum is iOS 17.0 as well, so both targets share one deployment target.
+The iCloud (CloudKit `iCloud.app.pamnot`), Push Notifications and Background Modes capabilities that v3 adds
+belong to the **Runner** target only; the widget extension needs none of them and keeps only its App Group.
+The one-time Xcode steps are in `TESTING.md` ("Sahibin Xcode adımları").
+
 | File | Purpose | Target member |
 | --- | --- | --- |
 | `PamnotWidgetBundle.swift` | `@main` widget bundle | Sources |

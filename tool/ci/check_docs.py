@@ -7,12 +7,16 @@
    `flutter build ios`, and after it checks that extract.actionsdata names VoiceTaskIntent
    and openAppWhenRun, and that the built Runner.app carries PrivacyInfo.xcprivacy.
 2. PRIVACY.md exists, has a "Gizlilik Politikası" and a "Privacy Policy" section heading, names
-   Apple, Google ML Kit and the last 20 texts, has a "Takvim" and a "Calendar" heading, and has a
-   contact line in each language.
-3. TESTING.md has a "Sesle görev ekleme" and a "Yayın" heading and never says "Yan tuş".
-   A heading is a Markdown heading or a line that is bold as a whole, and must start with
-   the title.
+   Apple, Google ML Kit and the last 20 texts, has a "Takvim" and a "Calendar" heading, an "iCloud"
+   heading in each language, and has a contact line in each language.
+3. TESTING.md has a "Sesle görev ekleme", "Yayın", "Sahibin Xcode adımları", "Takvim",
+   "Toplantı notu", "iCloud eşitleme", "iCloud paylaşımı", "Son uyarı" and "CloudKit şemasını
+   üretime aktarma" heading, names iCloud.app.pamnot, Push Notifications, Remote notifications and
+   Background fetch, and never says "Yan tuş". A heading is a Markdown heading or a line that is
+   bold as a whole, and must start with the title.
 4. ios/PamnotWidget/README.md mentions FlutterDeepLinkingEnabled and pamnot://ses.
+5. The App Store compliance document has the §4.5–§4.8 headings (meeting notes, iCloud sync,
+   sharing and assignment, final notice).
 
 Standard library only. The workflow is parsed with PyYAML when it is installed and read
 as text otherwise; either way, comment lines (YAML or shell) do not count, so a
@@ -31,6 +35,21 @@ WORKFLOW = ROOT / ".github" / "workflows" / "build.yml"
 PRIVACY = ROOT / "PRIVACY.md"
 TESTING = ROOT / "TESTING.md"
 WIDGET_README = ROOT / "ios" / "PamnotWidget" / "README.md"
+COMPLIANCE = ROOT / "docs" / "superpowers" / "specs" / "2026-11-23-app-store-compliance.md"
+
+TESTING_HEADINGS = (
+    "Sesle görev ekleme",
+    "Yayın",
+    "Sahibin Xcode adımları",
+    "Takvim",
+    "Toplantı notu",
+    "iCloud eşitleme",
+    "iCloud paylaşımı",
+    "Son uyarı",
+    "CloudKit şemasını üretime aktarma",
+)
+TESTING_WORDS = ("iCloud.app.pamnot", "Push Notifications", "Remote notifications", "Background fetch")
+COMPLIANCE_HEADINGS = ("4.5 Toplantı notu", "4.6 iCloud eşitleme", "4.7 Paylaşım ve atama", "4.8 Son uyarı")
 
 CHECKS_JOB_SCRIPTS = (
     "python3 tool/ios/check_ios_config.py",
@@ -176,7 +195,7 @@ def check_workflow():
         fail(f"build.yml: no step after `{IOS_BUILD}` checks Runner.app/PrivacyInfo.xcprivacy")
 
 
-# 2-4. Documents ------------------------------------------------------------------------------
+# 2-5. Documents ------------------------------------------------------------------------------
 
 def headings(text):
     found = []
@@ -207,6 +226,8 @@ def check_privacy():
     require_heading(PRIVACY, text, "Privacy Policy")
     require_heading(PRIVACY, text, "Takvim")
     require_heading(PRIVACY, text, "Calendar")
+    if sum(heading.startswith("iCloud") for heading in headings(text)) < 2:
+        fail("PRIVACY.md: needs an “iCloud” heading in each language")
     require_words(PRIVACY, text, "Apple", "Google ML Kit")
     if not re.search(r"\b20\b", text):
         fail("PRIVACY.md: the limit of 20 kept texts is not mentioned")
@@ -219,8 +240,9 @@ def check_testing():
     text = read_text(TESTING)
     if text is None:
         return
-    require_heading(TESTING, text, "Sesle görev ekleme")
-    require_heading(TESTING, text, "Yayın")
+    for title in TESTING_HEADINGS:
+        require_heading(TESTING, text, title)
+    require_words(TESTING, text, *TESTING_WORDS)
     if "yan tuş" in text.lower():
         fail("TESTING.md: says “Yan tuş”; Apple calls it the Action button (“Eylem düğmesi”)")
 
@@ -231,11 +253,19 @@ def check_widget_readme():
         require_words(WIDGET_README, text, "FlutterDeepLinkingEnabled", "pamnot://ses")
 
 
+def check_compliance():
+    text = read_text(COMPLIANCE)
+    if text is not None:
+        for title in COMPLIANCE_HEADINGS:
+            require_heading(COMPLIANCE, text, title)
+
+
 def main():
     check_workflow()
     check_privacy()
     check_testing()
     check_widget_readme()
+    check_compliance()
     if failures:
         for message in failures:
             print(f"FAIL {message}")

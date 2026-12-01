@@ -78,6 +78,18 @@ EXPECTED_URL_TYPE = {
     "CFBundleURLName": "app.pamnot.pamnot",
     "CFBundleURLSchemes": ["pamnot"],
 }
+# v3 (iCloud sync and sharing): a conservative declaration. Content lives only in the user's own
+# iCloud and the developer cannot read it; compliance doc §4.6 and §5.1 give the reasoning.
+EXPECTED_COLLECTED_DATA = [
+    {
+        "NSPrivacyCollectedDataType": data_type,
+        "NSPrivacyCollectedDataTypeLinked": True,
+        "NSPrivacyCollectedDataTypeTracking": False,
+        "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+    }
+    for data_type in ("NSPrivacyCollectedDataTypeOtherUserContent", "NSPrivacyCollectedDataTypeContacts")
+]
+
 EXPECTED_PRIVACY_APIS = {
     "UserDefaults": ["CA92.1", "1C8F.1"],
     "FileTimestamp": ["C617.1"],
@@ -184,8 +196,10 @@ def check_privacy_manifest():
         fail("PrivacyInfo.xcprivacy: NSPrivacyTracking must be false")
     if manifest.get("NSPrivacyTrackingDomains") != []:
         fail("PrivacyInfo.xcprivacy: NSPrivacyTrackingDomains must be an empty array")
-    if manifest.get("NSPrivacyCollectedDataTypes") != []:
-        fail("PrivacyInfo.xcprivacy: NSPrivacyCollectedDataTypes must be an empty array")
+    collected = manifest.get("NSPrivacyCollectedDataTypes")
+    if collected != EXPECTED_COLLECTED_DATA:
+        fail("PrivacyInfo.xcprivacy: NSPrivacyCollectedDataTypes must be exactly other user content and "
+             f"contacts (linked, not tracking, app functionality only), found {collected!r}")
     prefix = "NSPrivacyAccessedAPICategory"
     found = {}
     for entry in manifest.get("NSPrivacyAccessedAPITypes") or []:
