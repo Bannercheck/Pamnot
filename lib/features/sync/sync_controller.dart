@@ -234,6 +234,9 @@ class SyncController extends ChangeNotifier {
       ..collect();
     // The refused records wait for the next round, not this one.
     await _send(retry: false);
+    // The adopted entries must be on disk before the batch is acked, or a
+    // restart would push them back as fresh local edits.
+    await saveIndex(index);
     await bridge.ack(b.token);
     if (result.removedShared.isNotEmpty) onZonesRemoved?.call(result.removedShared);
     final before = result.tasksBefore;

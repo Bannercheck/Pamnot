@@ -204,6 +204,28 @@ void main() {
     expect(d.sync.index['task:r1']!.dirty, isFalse);
   });
 
+  test('yalnız gelen toplu iş: dizin ack öncesi kaydedilir; yeniden açılışta geri push yok', () async {
+    final d = await boot();
+    await d.sync.start();
+    d.bridge.inbox.add(batchOf('t1', [
+      taskRecord(TaskItem(id: 'r1', title: 'Uzak 1', createdAt: created, listId: 'work'), created),
+    ]));
+    d.bridge.pushed.clear();
+    await d.sync.syncNow();
+    expect(d.bridge.acked, ['t1']);
+    expect(d.bridge.pushed, isEmpty);
+    await d.settle();
+
+    clock = clock.add(const Duration(days: 8));
+    d.sync.dispose();
+    d.sync = d.newSync();
+    await d.sync.start();
+    await d.settle();
+    expect(d.bridge.pushed, isEmpty);
+    expect(d.sync.index['task:r1']!.dirty, isFalse);
+    expect(d.sync.index['task:r1']!.updatedAt, created);
+  });
+
   test('inbox sinyali toplu işi alır', () async {
     final d = await boot();
     await d.sync.start();
