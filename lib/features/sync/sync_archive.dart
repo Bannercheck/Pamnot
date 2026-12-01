@@ -33,7 +33,7 @@ Future<void> archiveLocalData(AppController app, MeetingsController meetings, Da
     keys: written,
     counts: {
       'lists': app.lists.where((l) => !ZoneRef.isSharedListId(l.id)).length,
-      'tasks': app.tasks.length,
+      'tasks': app.tasks.where((t) => !ZoneRef.isSharedListId(t.listId)).length,
       'notes': app.notes.length,
       'reminders': app.reminders.length,
       'habits': app.habits.length,
