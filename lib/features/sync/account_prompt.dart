@@ -83,11 +83,12 @@ class _SyncAccountPromptState extends State<SyncAccountPrompt> {
       await widget.sync.answerAccountPrompt(upload: upload);
       if (!upload) messenger?.showSnackBar(SnackBar(content: Text(s.syncArchived)));
     } catch (e) {
-      // The question stays; it comes again with the next status change.
+      // The question stays and is asked again below: sync waits for it.
       debugPrint('Account answer failed: ${e.runtimeType}');
       messenger?.showSnackBar(SnackBar(content: Text(s.syncError)));
     } finally {
       _open = false;
+      if (mounted) _check();
     }
   }
 

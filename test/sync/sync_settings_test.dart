@@ -49,6 +49,9 @@ class _SpySync extends SyncController {
 
   bool prompt = false;
   final List<bool> answers = [];
+
+  /// The next answer throws and the question stays.
+  bool failNextAnswer = false;
   int resumes = 0, flushes = 0, starts = 0;
 
   @override
@@ -62,6 +65,10 @@ class _SpySync extends SyncController {
   @override
   Future<void> answerAccountPrompt({required bool upload}) async {
     answers.add(upload);
+    if (failNextAnswer) {
+      failNextAnswer = false;
+      throw StateError('archive failed');
+    }
     prompt = false;
     notifyListeners();
   }
@@ -171,6 +178,7 @@ void main() {
     for (final (on, status, text, icon) in cases) {
       final app = await newApp(iCloudSync: on);
       final f = Features(app: app, syncBridge: LoggingSyncBridge()..statusValue = status);
+      await f.meetings.load();
       await f.sync.start();
       await pump(tester, f, const SyncSettingsPage());
       expect(find.text(text), findsOneWidget, reason: text);
@@ -185,6 +193,7 @@ void main() {
     final bridge = LoggingSyncBridge();
     final f = Features(app: app, syncBridge: bridge);
     app.upsertTask(TaskItem(id: 'a1', title: 'Süt al', createdAt: now));
+    await f.meetings.load();
     await f.sync.start();
     await pump(tester, f, const SyncSettingsPage());
     expect(find.text(tr.syncTurnOffInfo), findsNothing);
@@ -205,6 +214,7 @@ void main() {
     final app = await newApp();
     final bridge = _SlowBridge();
     final f = Features(app: app, syncBridge: bridge);
+    await f.meetings.load();
     await f.sync.start();
     await pump(tester, f, const SyncSettingsPage());
 
@@ -228,6 +238,7 @@ void main() {
     final app = await newApp();
     final bridge = LoggingSyncBridge();
     final f = Features(app: app, syncBridge: bridge);
+    await f.meetings.load();
     await f.sync.start();
     await pump(tester, f, const SyncSettingsPage());
 
@@ -308,6 +319,40 @@ void main() {
     app.dispose();
   });
 
+  testWidgets('hesap sorusunun yanıtı başarısız olursa pencere yeniden gelir', (tester) async {
+    final app = await newApp();
+    final f = _SpyFeatures(app: app, syncBridge: LoggingSyncBridge());
+    final key = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: key,
+      locale: const Locale('tr'),
+      supportedLocales: const [Locale('tr'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      builder: (context, child) => SyncAccountPrompt(sync: f.sync, navigatorKey: key, child: child!),
+      home: const Scaffold(body: Text('ana sayfa')),
+    ));
+    f.sync
+      ..failNextAnswer = true
+      ..ask();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tr.no));
+    await tester.pumpAndSettle();
+    expect(f.sync.answers, [false]);
+    expect(find.text(tr.syncError), findsOneWidget);
+    // No new status change came, yet the question is asked again.
+    expect(find.text(tr.syncAccountChangedTitle), findsOneWidget);
+
+    await tester.tap(find.text(tr.no));
+    await tester.pumpAndSettle();
+    expect(f.sync.answers, [false, false]);
+    expect(find.text(tr.syncAccountChangedTitle), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 5));
+    f.sync.dispose();
+    app.dispose();
+  });
+
   testWidgets('çakışma kopyaları listelenir; "Metni kopyala" panoya yazar; boşken açıklama', (tester) async {
     final copied = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -318,6 +363,7 @@ void main() {
 
     final app = await newApp();
     final f = Features(app: app, syncBridge: LoggingSyncBridge());
+    await f.meetings.load();
     await f.sync.start();
     await pump(tester, f, const ConflictsPage());
     expect(find.text(tr.conflictsEmpty), findsOneWidget);
@@ -355,6 +401,7 @@ void main() {
   testWidgets('desteklenmeyen platformda anahtar yok, açıklama var', (tester) async {
     final app = await newApp();
     final f = Features(app: app, syncBridge: NoSyncBridge());
+    await f.meetings.load();
     await f.sync.start();
     await pump(tester, f, const SyncSettingsPage());
     expect(find.text(tr.syncUnsupported), findsOneWidget);
@@ -371,6 +418,7 @@ void main() {
       final bridge = LoggingSyncBridge()
         ..statusValue = BridgeStatus(account: CloudAccount.available, me: '_me', lastSync: now.toUtc(), pending: 12);
       final f = Features(app: app, syncBridge: bridge);
+      await f.meetings.load();
       await f.sync.start();
       final at = now.toUtc();
       await f.sync.conflicts.add(ConflictCopy(

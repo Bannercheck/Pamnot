@@ -34,9 +34,9 @@ class SyncStatus {
 /// only the slices whose revision changed are scanned and sent. Incoming
 /// batches are taken until the inbox is empty; each is applied in one step
 /// and acknowledged last, so a batch cut short comes again and gives the
-/// same result. Nothing reaches the bridge before the app has loaded, when
-/// the bridge is not supported, while sync is off or while the "new
-/// account" question waits for an answer.
+/// same result. Nothing reaches the bridge before the app and the meetings
+/// have loaded, when the bridge is not supported, while sync is off or while
+/// the "new account" question waits for an answer.
 class SyncController extends ChangeNotifier {
   SyncController({
     required this.app,
@@ -169,7 +169,9 @@ class SyncController extends ChangeNotifier {
   // ------------------------------------------------------------------ rounds
 
   Future<void> _start() async {
-    if (_disposed || !app.loaded) return;
+    // Before the meetings are read (or when they could not be) their list
+    // is empty, and comparing it with the index would delete them in iCloud.
+    if (_disposed || !app.loaded || !meetings.loaded) return;
     if (!bridge.isSupported) return _set(SyncState.unsupported);
     await _loadOnce();
     if (_prompt) return;
