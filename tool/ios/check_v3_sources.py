@@ -51,6 +51,7 @@ V3_SWIFT = [
     "PamnotSyncBackground.swift",
     "PamnotSyncEngineSharing.swift",
     "PamnotSharePlugin.swift",
+    "PamnotShareSupport.swift",
     "SceneDelegate.swift",
 ]
 
@@ -165,13 +166,17 @@ REQUIRED = {
     # participants, invitations accepted in the app, contacts picked one property at a time.
     "PamnotSharePlugin.swift": [
         '"app.pamnot/share"',
-        "UICloudSharingController",
         "CKShare(recordZoneID:",
         "publicPermission = .none",
         "CKFetchShareParticipantsOperation",
         "CKAcceptSharesOperation",
         "CNContactPickerViewController",
         ".allowReadWrite",
+    ],
+    # The share sheet subclass and its delegate.
+    "PamnotShareSupport.swift": [
+        "UICloudSharingController",
+        "UICloudSharingControllerDelegate",
     ],
     # Leaving a shared list deletes its zone in the shared database only.
     "PamnotSyncEngineSharing.swift": [
@@ -218,6 +223,7 @@ FORBIDDEN = {
     "PamnotSyncBackground.swift": ["requestAuthorization"],
     # No public link, no read-only public access, no address book access.
     "PamnotSharePlugin.swift": ["CNContactStore", ".allowPublic", "publicPermission = .read"],
+    "PamnotShareSupport.swift": ["CNContactStore", ".allowPublic", "publicPermission = .read"],
 }
 
 # Runner.entitlements: the iCloud container and CloudKit (design §5.4).
